@@ -476,7 +476,7 @@ function showForm(r) {
     <header class="bar"><button type="button" class="btn small" data-act="cancel">Annuler</button>
       <h1 class="mid">${r ? 'Modifier' : 'Nouvelle recette'}</h1><button class="btn small primary">Enregistrer</button></header>
     <div class="fields">
-      ${r || copy ? '' : '<button type="button" class="btn wide" data-act="paste">Coller une recette copiée ailleurs</button>'}
+      ${r || copy ? '' : '<button type="button" class="btn wide" data-act="paste">Importer depuis un lien ou un texte</button>'}
       <div class="photo"><div id="preview"></div>
         <label class="btn">Choisir une photo<input id="photo" type="file" accept="image/*"></label>
         <button type="button" class="btn" data-act="nophoto" id="nophoto">Retirer</button></div>
@@ -519,6 +519,7 @@ const PHOTO_MAX = 700000;
 // turn : sens de la photo (1 à 8, norme Exif), quand le navigateur ne la redresse pas lui-même.
 async function encodePhoto(url, largest = 1200, turn = 1) {
   const img = new Image();
+  if (/^https:/.test(url)) img.crossOrigin = 'anonymous'; // photo d'un autre site : à copier, donc à lire
   img.src = url;
   await img.decode();
   for (let side = largest, quality = 0.82; ; side *= 0.8, quality = 0.75) {
@@ -559,6 +560,40 @@ async function pickPhoto(e) {
     } finally { URL.revokeObjectURL(url); }
   }
   if ($('#form') === form) photoBusy = false;
+}
+/* ----- Import depuis un lien ----- */
+// Un navigateur n'a pas le droit de lire la page d'un autre site : ce service public la lit et la renvoie.
+const READER = 'https://r.jina.ai/';
+// Donne la recette, ou lève une erreur dont le message s'adresse à la personne.
+async function readLink(link) {
+  let res, html;
+  try {
+    res = await fetch(READER + link, { headers: { 'X-Return-Format': 'html' }, signal: AbortSignal.timeout?.(45000) });
+    html = await res.text();
+  } catch { throw new Error("La page n'a pas pu être lue. Vérifiez la connexion, puis réessayez."); }
+  if (res.status === 429) throw new Error('Trop de recettes importées à la suite. Réessayez dans une minute.');
+  const p = res.ok ? parseRecipePage(html, link) : null;
+  if (!p) throw new Error("Pas de recette trouvée à cette adresse. Copiez plutôt le texte de la recette, puis collez-le ici.");
+  return p;
+}
+const formFilled = f => !!(f.title.value || f.ingredients.value || f.steps.value);
+function fillForm(f, p) {
+  for (const [name, value] of Object.entries({ title: p.title, servings: p.servings || 4, prep: p.prep || '', cook: p.cook || '',
+    ingredients: p.ingredients.join('\n'), steps: p.steps.join('\n'), notes: p.notes, source: p.source })) f[name].value = value;
+  if (p.category) f.category.value = p.category;
+  formDirty = true;
+}
+async function importPhoto(form, url) {
+  if (!url || formPhoto || photoBusy) return;
+  photoBusy = true;
+  try {
+    const photo = await Promise.race([encodePhoto(url), new Promise((ok, ko) => { setTimeout(() => ko(new Error('trop long')), 20000); })]);
+    if ($('#form') !== form) return;
+    formPhoto = photo;
+    renderPreview();
+  } catch {
+    if ($('#form') === form) toast("La photo n'a pas pu être récupérée. Vous pouvez en ajouter une.");
+  } finally { if ($('#form') === form) photoBusy = false; }
 }
 async function submitForm(form, old) {
   if (photoBusy) return toast('La photo est encore en préparation.');
@@ -1072,21 +1107,44 @@ const actions = {
     toast(lists.mode === 'shared' ? 'Ingrédients ajoutés à la liste familiale' : 'Ingrédients ajoutés à votre liste de courses');
   },
   paste() {
-    openSheet(`<h2 id="sheetTitle">Coller une recette</h2>
-      <p class="meta">Copiez le texte d'une recette sur un site ou dans un message, puis collez-le ici. Vous pourrez tout corriger avant d'enregistrer.</p>
-      <textarea id="pasteText" rows="9" aria-label="Texte de la recette"></textarea>
+    openSheet(`<h2 id="sheetTitle">Importer une recette</h2>
+      <p class="meta">Collez le lien d'une recette (Marmiton, 750g, CuisineAZ…) ou son texte complet. Vous pourrez tout corriger avant d'enregistrer.</p>
+      <textarea id="pasteText" rows="6" aria-label="Lien ou texte de la recette" placeholder="https://www.marmiton.org/recettes/…"></textarea>
+      <p class="error" role="alert"></p>
       <button class="btn primary wide" data-act="fill">Remplir la recette</button>
-      <button class="btn wide" data-act="closesheet">Annuler</button>`);
+      <button class="btn wide" data-act="closesheet">Annuler</button>
+      <p class="meta">Un lien est transmis au service r.jina.ai, qui lit la page pour l'application.</p>`);
     $('#pasteText').focus();
   },
-  fill() {
-    const p = parseRecipeText($('#pasteText').value), f = $('#form').elements;
-    if (!p.title && !p.ingredients.length && !p.steps.length) return toast("Collez d'abord le texte d'une recette.");
-    if ((f.title.value || f.ingredients.value || f.steps.value) && !confirm('Remplacer ce qui est déjà écrit ?')) return;
+  async fill(el) {
+    const box = $('#pasteText'), form = $('#form'), f = form.elements, link = linkIn(box.value);
+    if (link) {
+      const error = $('#sheet .error');
+      error.textContent = '';
+      el.disabled = true;
+      el.textContent = 'Lecture de la page…';
+      try {
+        const p = await readLink(link);
+        if ($('#pasteText') !== box || $('#form') !== form) return; // annulé entre-temps
+        if (formFilled(f) && !confirm('Remplacer ce qui est déjà écrit ?')) return;
+        closeSheet();
+        fillForm(f, p);
+        importPhoto(form, p.image);
+        toast(!p.steps.length ? "Le site ne donne pas les étapes : ajoutez-les avant d'enregistrer."
+          : p.category ? "Vérifiez la recette, puis enregistrez-la." : 'Vérifiez la recette, puis choisissez son type.');
+      } catch (e) {
+        error.textContent = e.message;
+      } finally {
+        el.disabled = false;
+        el.textContent = 'Remplir la recette';
+      }
+      return;
+    }
+    const p = parseRecipeText(box.value);
+    if (!p.title && !p.ingredients.length && !p.steps.length) return toast("Collez d'abord un lien ou le texte d'une recette.");
+    if (formFilled(f) && !confirm('Remplacer ce qui est déjà écrit ?')) return;
     closeSheet();
-    for (const [name, value] of Object.entries({ title: p.title, servings: p.servings || 4, prep: p.prep || '', cook: p.cook || '',
-      ingredients: p.ingredients.join('\n'), steps: p.steps.join('\n'), notes: p.notes, source: p.source })) f[name].value = value;
-    formDirty = true;
+    fillForm(f, p);
     toast(p.ingredients.length && p.steps.length ? 'Vérifiez la recette, puis choisissez son type.' : 'Le texte a été mal reconnu. Vérifiez bien les ingrédients et les étapes.');
   },
   export: exportAll,

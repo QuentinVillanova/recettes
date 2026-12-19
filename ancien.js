@@ -167,7 +167,9 @@ var NFD = {"À":"À","Á":"Á","Â":"Â","Ã":"Ã","Ä":"Ä","Å":"Å","Ç
         x.timeout = 60000;
         Object.keys(o.headers || {}).forEach(function (h) { x.setRequestHeader(h, o.headers[h]); });
         x.onload = function () {
-          ok({ ok: x.status >= 200 && x.status < 300, status: x.status, json: function () {
+          ok({ ok: x.status >= 200 && x.status < 300, status: x.status, text: function () {
+            return new Promise(function (yes) { yes(x.responseText); });
+          }, json: function () {
             return new Promise(function (yes) { yes(JSON.parse(x.responseText)); });
           } });
         };
@@ -634,6 +636,149 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       notes: out.notes.join('\n')
     });
   }
+  function linkIn(text) {
+    var t = text.trim();
+    var full = /^[\w-]+(?:\.[\w-]+)+\/\S+$/.test(t) ? 'https://' + t : t;
+    var m = full.match(/https?:\/\/[^\s<>"]+/i);
+    if (!m || full.length - m[0].length > 200 || full.split(/\n/).length > 4) return '';
+    var _m$0$replace$replace$ = m[0].replace(/#.*$/, '').replace(/[.,;:!)»]+$/, '').split(/\?(.*)/),
+      _m$0$replace$replace$2 = _slicedToArray(_m$0$replace$replace$, 2),
+      address = _m$0$replace$replace$2[0],
+      _m$0$replace$replace$3 = _m$0$replace$replace$2[1],
+      query = _m$0$replace$replace$3 === void 0 ? '' : _m$0$replace$replace$3;
+    var kept = query.split('&').filter(function (p) {
+      return p && !/^(?:utm_\w+|fbclid|gclid|igshid)=/i.test(p);
+    }).join('&');
+    return address + (kept ? '?' + kept : '');
+  }
+  var KINDS = [['Apéritif', /aperiti|amuse.bouche|tapas|appetizer/], ['Accompagnement', /accompagnement|side dish/], ['Dessert', /dessert|gateau|biscuit|gouter|patisserie|confiserie|cake|cookie|glace/], ['Petit-déjeuner', /petit.dejeuner|breakfast|brunch/], ['Boisson', /boisson|cocktail|smoothie|drink|beverage/], ['Entrée', /entree|starter|soupe|veloute/], ['Plat', /\bplats?\b|main (?:course|dish)|\bdiner\b|dinner/], ['Sauce', /sauce|condiment/]];
+  function parseRecipePage(html, link) {
+    var list = function list(v) {
+      return Array.isArray(v) ? v : v === undefined || v === null ? [] : [v];
+    };
+    var parse = function parse(s) {
+      return new DOMParser().parseFromString(s, 'text/html');
+    };
+    var lines = function lines(v) {
+      if (typeof v !== 'string' && typeof v !== 'number') return [];
+      var s = String(v);
+      for (var i = 0; i < 2 && /[<&]/.test(s); i++) s = parse(s.replace(/\r?\n/g, ' ').replace(/<br\b|<\/(?:p|li|div|h\d)>/gi, '\n$&')).body.textContent;
+      return s.split(/[\r\n]+/).map(function (l) {
+        return l.replace(/\s+/g, ' ').trim();
+      }).filter(Boolean);
+    };
+    var one = function one(v) {
+      return lines(v).join(' ');
+    };
+    var found = [];
+    var _look = function look(v, depth) {
+      if (!v || _typeof(v) !== 'object' || depth > 8) return;
+      if (list(v['@type']).some(function (t) {
+        return /(?:^|[/:])Recipe$/.test(t);
+      })) found.push(v);
+      for (var _i2 = 0, _Object$values = Object.values(v); _i2 < _Object$values.length; _i2++) {
+        var x = _Object$values[_i2];
+        _look(x, depth + 1);
+      }
+    };
+    for (var _i3 = 0, _Array$from = Array.from(parse(html).querySelectorAll('script[type*="ld+json"]')); _i3 < _Array$from.length; _i3++) {
+      var el = _Array$from[_i3];
+      try {
+        _look(JSON.parse(el.textContent.replace(/[\u0000-\u001f]+/g, ' ').replace(/^\s*<!--|-->\s*$/g, '').replace(/;\s*$/, '')), 0);
+      } catch (_unused) {}
+    }
+    var amount = function amount(r) {
+      return list(r.recipeIngredient || r.ingredients).length;
+    };
+    var r = found.find(function (x) {
+      return amount(x) && x.recipeInstructions;
+    }) || found.find(amount);
+    if (!r) return null;
+    var minutes = function minutes(v) {
+      var m = one(v).match(/^P(?:(\d+)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+)(?:\.\d+)?S)?)?$/i);
+      return m ? Math.round((m[1] || 0) * 1440 + (m[2] || 0) * 60 + +(m[3] || 0) + (m[4] || 0) / 60) : Math.round((findDurations(one(v))[0] || 0) / 60);
+    };
+    var cook = minutes(r.cookTime),
+      prep = minutes(r.prepTime) || Math.max(0, minutes(r.totalTime) - cook);
+    var servings = list(r.recipeYield).map(function (v) {
+      return +(one(v).match(/\d+/) || [0])[0];
+    }).find(function (n) {
+      return n > 0 && n < 1000;
+    }) || 0;
+    var ingredients = list(r.recipeIngredient || r.ingredients).flatMap(lines).map(function (l) {
+      return l.replace(/^(\d+)\.(\d+)/, '$1,$2').replace(/^(\D*)([\d,]+)(.*?)\(s\)/, function (all, a, n, b) {
+        return a + n + b + (parseFloat(n.replace(',', '.')) >= 2 ? 's' : '');
+      }).replace(/\(s\)/g, '').replace(/^[-•*]\s*/, '');
+    }).filter(Boolean);
+    var steps = [];
+    var _addSteps = function addSteps(v) {
+      var _iterator5 = _createForOfIteratorHelper(list(v)),
+        _step5;
+      try {
+        for (_iterator5.s(); !(_step5 = _iterator5.n()).done;) {
+          var s = _step5.value;
+          if (s && _typeof(s) === 'object') {
+            if (s.itemListElement) {
+              var from = steps.length,
+                name = one(s.name).replace(/\s*:$/, '');
+              _addSteps(s.itemListElement);
+              if (name && steps.length > from && !/^(?:etapes?|preparation|instructions?|recette)$/.test(normalize(name))) steps[from] = "".concat(name, " : ").concat(steps[from]);
+            } else _addSteps(s.text || s.name || s.item);
+          } else {
+            var _iterator6 = _createForOfIteratorHelper(lines(s)),
+              _step6;
+            try {
+              for (_iterator6.s(); !(_step6 = _iterator6.n()).done;) {
+                var l = _step6.value;
+                var step = l.replace(/^étape\s+\d+\s*[:.)–-]?\s*/i, '').replace(/^\d+\s*[.)]\s+/, '').trim();
+                if (step) steps.push(step);
+              }
+            } catch (err) {
+              _iterator6.e(err);
+            } finally {
+              _iterator6.f();
+            }
+          }
+        }
+      } catch (err) {
+        _iterator5.e(err);
+      } finally {
+        _iterator5.f();
+      }
+    };
+    _addSteps(r.recipeInstructions);
+    var kind = function kind(v) {
+      var t = normalize(list(v).map(one).join(' '));
+      return (KINDS.find(function (_ref8) {
+        var _ref9 = _slicedToArray(_ref8, 2),
+          re = _ref9[1];
+        return re.test(t);
+      }) || [''])[0];
+    };
+    var pictures = list(r.image).map(function (i) {
+      return i && _typeof(i) === 'object' ? i.url || i.contentUrl : i;
+    }).flatMap(list).filter(function (u) {
+      return typeof u === 'string';
+    }).map(function (u) {
+      return u.trim().replace(/^\/\//, 'https://').replace(/^http:/i, 'https:');
+    }).filter(function (u) {
+      return /^https:\/\//i.test(u);
+    });
+    return {
+      title: one(r.name).replace(/\s*[:|–-]\s*(?:la )?(?:meilleure )?recette\b.*$/i, '').slice(0, 200),
+      category: kind(r.recipeCategory) || kind(r.keywords),
+      servings: servings,
+      prep: prep,
+      cook: cook,
+      ingredients: ingredients,
+      steps: steps,
+      notes: '',
+      source: link,
+      image: pictures.find(function (u) {
+        return /\.jpe?g\b/i.test(u);
+      }) || pictures[0] || ''
+    };
+  }
   var isPhoto = function isPhoto(v) {
     return typeof v === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
   };
@@ -718,11 +863,11 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       return a === b || !!a && !!b && a.text === b.text && a.done === b.done;
     };
     var out = [];
-    var _iterator5 = _createForOfIteratorHelper(new Set([].concat(_toConsumableArray(T.keys()), _toConsumableArray(M.keys())))),
-      _step5;
+    var _iterator7 = _createForOfIteratorHelper(new Set([].concat(_toConsumableArray(T.keys()), _toConsumableArray(M.keys())))),
+      _step7;
     try {
-      for (_iterator5.s(); !(_step5 = _iterator5.n()).done;) {
-        var id = _step5.value;
+      for (_iterator7.s(); !(_step7 = _iterator7.n()).done;) {
+        var id = _step7.value;
         var b = B.get(id),
           m = M.get(id),
           t = T.get(id);
@@ -734,31 +879,31 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         if (r) out.push(r);
       }
     } catch (err) {
-      _iterator5.e(err);
+      _iterator7.e(err);
     } finally {
-      _iterator5.f();
+      _iterator7.f();
     }
     return out;
   }
-  function createSync(_ref8) {
-    var config = _ref8.config,
-      http = _ref8.http,
-      records = _ref8.records,
-      save = _ref8.save,
-      kv = _ref8.kv,
-      makeId = _ref8.makeId,
-      _ref8$loadPhoto = _ref8.loadPhoto,
-      loadPhoto = _ref8$loadPhoto === void 0 ? function (r) {
+  function createSync(_ref10) {
+    var config = _ref10.config,
+      http = _ref10.http,
+      records = _ref10.records,
+      save = _ref10.save,
+      kv = _ref10.kv,
+      makeId = _ref10.makeId,
+      _ref10$loadPhoto = _ref10.loadPhoto,
+      loadPhoto = _ref10$loadPhoto === void 0 ? function (r) {
         return r.photo;
-      } : _ref8$loadPhoto,
-      _ref8$lists = _ref8.lists,
-      lists = _ref8$lists === void 0 ? [] : _ref8$lists,
-      _ref8$onChange = _ref8.onChange,
-      onChange = _ref8$onChange === void 0 ? function () {} : _ref8$onChange,
-      _ref8$onConflict = _ref8.onConflict,
-      onConflict = _ref8$onConflict === void 0 ? function () {} : _ref8$onConflict,
-      _ref8$pageSize = _ref8.pageSize,
-      pageSize = _ref8$pageSize === void 0 ? 300 : _ref8$pageSize;
+      } : _ref10$loadPhoto,
+      _ref10$lists = _ref10.lists,
+      lists = _ref10$lists === void 0 ? [] : _ref10$lists,
+      _ref10$onChange = _ref10.onChange,
+      onChange = _ref10$onChange === void 0 ? function () {} : _ref10$onChange,
+      _ref10$onConflict = _ref10.onConflict,
+      onConflict = _ref10$onConflict === void 0 ? function () {} : _ref10$onConflict,
+      _ref10$pageSize = _ref10.pageSize,
+      pageSize = _ref10$pageSize === void 0 ? 300 : _ref10$pageSize;
     var auth = null,
       token = '',
       tokenEnd = 0,
@@ -1064,9 +1209,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               r = _context8.sent;
               return _context8.abrupt("return", r.body.filter(function (x) {
                 return x.found;
-              }).map(function (_ref9) {
+              }).map(function (_ref11) {
                 var _found$fields$deleted, _found$fields$data, _found$fields$photo;
-                var found = _ref9.found;
+                var found = _ref11.found;
                 return {
                   id: idOf(found),
                   base: found.updateTime,
@@ -1096,7 +1241,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               raw = null;
               try {
                 raw = JSON.parse(doc.data);
-              } catch (_unused2) {}
+              } catch (_unused3) {}
               clean = raw && cleanRecipe(_objectSpread(_objectSpread({}, raw), {}, {
                 id: doc.id,
                 photo: doc.photo,
@@ -1190,19 +1335,19 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }
     function _push() {
       _push = _asyncToGenerator(_regeneratorRuntime().mark(function _callee11() {
-        var changed, failure, _i2, _arr, rec, photo, full, fields, r, _r$body$writeResults, _yield$fetchDocs, _yield$fetchDocs2, remote, now, same, copy;
+        var changed, failure, _i4, _arr, rec, photo, full, fields, r, _r$body$writeResults, _yield$fetchDocs, _yield$fetchDocs2, remote, now, same, copy;
         return _regeneratorRuntime().wrap(function _callee11$(_context11) {
           while (1) switch (_context11.prev = _context11.next) {
             case 0:
               changed = new Set();
               failure = null;
-              _i2 = 0, _arr = _toConsumableArray(records.values());
+              _i4 = 0, _arr = _toConsumableArray(records.values());
             case 3:
-              if (!(_i2 < _arr.length)) {
+              if (!(_i4 < _arr.length)) {
                 _context11.next = 66;
                 break;
               }
-              rec = _arr[_i2];
+              rec = _arr[_i4];
               if (!(!rec.sync.dirty || records.get(rec.id) !== rec)) {
                 _context11.next = 7;
                 break;
@@ -1342,7 +1487,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             case 62:
               changed.add(rec.id);
             case 63:
-              _i2++;
+              _i4++;
               _context11.next = 3;
               break;
             case 66:
@@ -1365,7 +1510,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }
     function _pull() {
       _pull = _asyncToGenerator(_regeneratorRuntime().mark(function _callee12() {
-        var saved, page, query, list, wanted, i, changed, _iterator6, _step6, _records$get, doc, last;
+        var saved, page, query, list, wanted, i, changed, _iterator8, _step8, _records$get, doc, last;
         return _regeneratorRuntime().wrap(function _callee12$(_context12) {
           while (1) switch (_context12.prev = _context12.next) {
             case 0:
@@ -1434,15 +1579,15 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               return fetchDocs(wanted.slice(i, i + 8));
             case 16:
               _context12.t1 = _context12.sent;
-              _iterator6 = (0, _context12.t0)(_context12.t1);
+              _iterator8 = (0, _context12.t0)(_context12.t1);
               _context12.prev = 18;
-              _iterator6.s();
+              _iterator8.s();
             case 20:
-              if ((_step6 = _iterator6.n()).done) {
+              if ((_step8 = _iterator8.n()).done) {
                 _context12.next = 30;
                 break;
               }
-              doc = _step6.value;
+              doc = _step8.value;
               if (!((_records$get = records.get(doc.id)) !== null && _records$get !== void 0 && _records$get.sync.dirty)) {
                 _context12.next = 24;
                 break;
@@ -1466,10 +1611,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             case 32:
               _context12.prev = 32;
               _context12.t2 = _context12["catch"](18);
-              _iterator6.e(_context12.t2);
+              _iterator8.e(_context12.t2);
             case 35:
               _context12.prev = 35;
-              _iterator6.f();
+              _iterator8.f();
               return _context12.finish(35);
             case 38:
               if (changed.size) onChange(changed);
@@ -1566,7 +1711,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               theirs = [];
               try {
                 theirs = list.clean(JSON.parse((found === null || found === void 0 || (_found$fields$data2 = found.fields.data) === null || _found$fields$data2 === void 0 ? void 0 : _found$fields$data2.stringValue) || '[]'));
-              } catch (_unused3) {}
+              } catch (_unused4) {}
               before = JSON.stringify(l.items);
               l.items = found ? mergeLists(l.baseItems, l.items, theirs) : l.items;
               l.baseItems = theirs;
@@ -1640,7 +1785,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }
     function _cycle() {
       _cycle = _asyncToGenerator(_regeneratorRuntime().mark(function _callee14() {
-        var refused, _iterator7, _step7, list;
+        var refused, _iterator9, _step9, list;
         return _regeneratorRuntime().wrap(function _callee14$(_context14) {
           while (1) switch (_context14.prev = _context14.next) {
             case 0:
@@ -1668,15 +1813,15 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               _context14.next = 15;
               return pull();
             case 15:
-              _iterator7 = _createForOfIteratorHelper(lists);
+              _iterator9 = _createForOfIteratorHelper(lists);
               _context14.prev = 16;
-              _iterator7.s();
+              _iterator9.s();
             case 18:
-              if ((_step7 = _iterator7.n()).done) {
+              if ((_step9 = _iterator9.n()).done) {
                 _context14.next = 24;
                 break;
               }
-              list = _step7.value;
+              list = _step9.value;
               _context14.next = 22;
               return syncList(list);
             case 22:
@@ -1688,10 +1833,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             case 26:
               _context14.prev = 26;
               _context14.t1 = _context14["catch"](16);
-              _iterator7.e(_context14.t1);
+              _iterator9.e(_context14.t1);
             case 29:
               _context14.prev = 29;
-              _iterator7.f();
+              _iterator9.f();
               return _context14.finish(29);
             case 32:
               if (again) {
@@ -1794,24 +1939,24 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _biometricsAvailable.apply(this, arguments);
   }
   function _biometricsAvailable() {
-    _biometricsAvailable = _asyncToGenerator(_regeneratorRuntime().mark(function _callee48() {
-      return _regeneratorRuntime().wrap(function _callee48$(_context48) {
-        while (1) switch (_context48.prev = _context48.next) {
+    _biometricsAvailable = _asyncToGenerator(_regeneratorRuntime().mark(function _callee49() {
+      return _regeneratorRuntime().wrap(function _callee49$(_context49) {
+        while (1) switch (_context49.prev = _context49.next) {
           case 0:
-            _context48.prev = 0;
-            _context48.next = 3;
+            _context49.prev = 0;
+            _context49.next = 3;
             return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
           case 3:
-            return _context48.abrupt("return", _context48.sent);
+            return _context49.abrupt("return", _context49.sent);
           case 6:
-            _context48.prev = 6;
-            _context48.t0 = _context48["catch"](0);
-            return _context48.abrupt("return", false);
+            _context49.prev = 6;
+            _context49.t0 = _context49["catch"](0);
+            return _context49.abrupt("return", false);
           case 9:
           case "end":
-            return _context48.stop();
+            return _context49.stop();
         }
-      }, _callee48, null, [[0, 6]]);
+      }, _callee49, null, [[0, 6]]);
     }));
     return _biometricsAvailable.apply(this, arguments);
   }
@@ -1819,12 +1964,12 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _createBiometricKey.apply(this, arguments);
   }
   function _createBiometricKey() {
-    _createBiometricKey = _asyncToGenerator(_regeneratorRuntime().mark(function _callee49() {
+    _createBiometricKey = _asyncToGenerator(_regeneratorRuntime().mark(function _callee50() {
       var cred;
-      return _regeneratorRuntime().wrap(function _callee49$(_context49) {
-        while (1) switch (_context49.prev = _context49.next) {
+      return _regeneratorRuntime().wrap(function _callee50$(_context50) {
+        while (1) switch (_context50.prev = _context50.next) {
           case 0:
-            _context49.next = 2;
+            _context50.next = 2;
             return navigator.credentials.create({
               publicKey: {
                 challenge: randomBytes(32),
@@ -1851,13 +1996,13 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               }
             });
           case 2:
-            cred = _context49.sent;
-            return _context49.abrupt("return", toBase64(cred.rawId));
+            cred = _context50.sent;
+            return _context50.abrupt("return", toBase64(cred.rawId));
           case 4:
           case "end":
-            return _context49.stop();
+            return _context50.stop();
         }
-      }, _callee49);
+      }, _callee50);
     }));
     return _createBiometricKey.apply(this, arguments);
   }
@@ -1865,12 +2010,12 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _checkBiometrics.apply(this, arguments);
   }
   function _checkBiometrics() {
-    _checkBiometrics = _asyncToGenerator(_regeneratorRuntime().mark(function _callee50(id) {
+    _checkBiometrics = _asyncToGenerator(_regeneratorRuntime().mark(function _callee51(id) {
       var res;
-      return _regeneratorRuntime().wrap(function _callee50$(_context50) {
-        while (1) switch (_context50.prev = _context50.next) {
+      return _regeneratorRuntime().wrap(function _callee51$(_context51) {
+        while (1) switch (_context51.prev = _context51.next) {
           case 0:
-            _context50.next = 2;
+            _context51.next = 2;
             return navigator.credentials.get({
               publicKey: {
                 challenge: randomBytes(32),
@@ -1884,13 +2029,13 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               }
             });
           case 2:
-            res = _context50.sent;
-            return _context50.abrupt("return", (new Uint8Array(res.response.authenticatorData)[32] & 4) !== 0);
+            res = _context51.sent;
+            return _context51.abrupt("return", (new Uint8Array(res.response.authenticatorData)[32] & 4) !== 0);
           case 4:
           case "end":
-            return _context50.stop();
+            return _context51.stop();
         }
-      }, _callee50);
+      }, _callee51);
     }));
     return _checkBiometrics.apply(this, arguments);
   }
@@ -1927,34 +2072,34 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function pdfWidth(text, size, bold) {
     var w = 0;
-    var _iterator8 = _createForOfIteratorHelper(text),
-      _step8;
+    var _iterator10 = _createForOfIteratorHelper(text),
+      _step10;
     try {
-      for (_iterator8.s(); !(_step8 = _iterator8.n()).done;) {
-        var c = _step8.value;
+      for (_iterator10.s(); !(_step10 = _iterator10.n()).done;) {
+        var c = _step10.value;
         var base = c.normalize('NFD').charCodeAt(0);
         w += WIDE[c] || (base >= 32 && base < 127 ? FONT_WIDTHS[bold ? 1 : 0][base - 32] : /[‘’]/.test(c) ? 278 : bold ? 611 : 556);
       }
     } catch (err) {
-      _iterator8.e(err);
+      _iterator10.e(err);
     } finally {
-      _iterator8.f();
+      _iterator10.f();
     }
     return w * size / 1000;
   }
   function pdfWrap(text, size, bold, max) {
     var lines = [];
-    var _iterator9 = _createForOfIteratorHelper(text.split(/\r\n?|\n/)),
-      _step9;
+    var _iterator11 = _createForOfIteratorHelper(text.split(/\r\n?|\n/)),
+      _step11;
     try {
-      for (_iterator9.s(); !(_step9 = _iterator9.n()).done;) {
-        var para = _step9.value;
+      for (_iterator11.s(); !(_step11 = _iterator11.n()).done;) {
+        var para = _step11.value;
         var line = '';
-        var _iterator10 = _createForOfIteratorHelper(pdfClean(para).split(/ +/)),
-          _step10;
+        var _iterator12 = _createForOfIteratorHelper(pdfClean(para).split(/ +/)),
+          _step12;
         try {
-          for (_iterator10.s(); !(_step10 = _iterator10.n()).done;) {
-            var word = _step10.value;
+          for (_iterator12.s(); !(_step12 = _iterator12.n()).done;) {
+            var word = _step12.value;
             if (line && pdfWidth("".concat(line, " ").concat(word), size, bold) > max) {
               lines.push(line);
               line = '';
@@ -1968,16 +2113,16 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             line = line ? "".concat(line, " ").concat(word) : word;
           }
         } catch (err) {
-          _iterator10.e(err);
+          _iterator12.e(err);
         } finally {
-          _iterator10.f();
+          _iterator12.f();
         }
         lines.push(line);
       }
     } catch (err) {
-      _iterator9.e(err);
+      _iterator11.e(err);
     } finally {
-      _iterator9.f();
+      _iterator11.f();
     }
     return lines;
   }
@@ -2016,25 +2161,25 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       return page.ops.push("BT /F".concat(bold ? 2 : 1, " ").concat(size, " Tf ").concat(color, " rg ").concat(x.toFixed(2), " ").concat(y.toFixed(2), " Td ").concat(pdfString(s), " Tj ET"));
     };
     var block = function block(text) {
-      var _ref10 = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {},
-        _ref10$x = _ref10.x,
-        x = _ref10$x === void 0 ? M : _ref10$x,
-        _ref10$size = _ref10.size,
-        size = _ref10$size === void 0 ? 11 : _ref10$size,
-        _ref10$bold = _ref10.bold,
-        bold = _ref10$bold === void 0 ? false : _ref10$bold,
-        _ref10$color = _ref10.color,
-        color = _ref10$color === void 0 ? INK : _ref10$color,
-        _ref10$lead = _ref10.lead,
-        lead = _ref10$lead === void 0 ? 1.45 : _ref10$lead,
-        _ref10$width = _ref10.width,
-        width = _ref10$width === void 0 ? W - M - x : _ref10$width,
-        link = _ref10.link;
-      var _iterator11 = _createForOfIteratorHelper(pdfWrap(text, size, bold, width)),
-        _step11;
+      var _ref12 = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {},
+        _ref12$x = _ref12.x,
+        x = _ref12$x === void 0 ? M : _ref12$x,
+        _ref12$size = _ref12.size,
+        size = _ref12$size === void 0 ? 11 : _ref12$size,
+        _ref12$bold = _ref12.bold,
+        bold = _ref12$bold === void 0 ? false : _ref12$bold,
+        _ref12$color = _ref12.color,
+        color = _ref12$color === void 0 ? INK : _ref12$color,
+        _ref12$lead = _ref12.lead,
+        lead = _ref12$lead === void 0 ? 1.45 : _ref12$lead,
+        _ref12$width = _ref12.width,
+        width = _ref12$width === void 0 ? W - M - x : _ref12$width,
+        link = _ref12.link;
+      var _iterator13 = _createForOfIteratorHelper(pdfWrap(text, size, bold, width)),
+        _step13;
       try {
-        for (_iterator11.s(); !(_step11 = _iterator11.n()).done;) {
-          var line = _step11.value;
+        for (_iterator13.s(); !(_step13 = _iterator13.n()).done;) {
+          var line = _step13.value;
           room(size * lead);
           y -= size * lead;
           put(line, x, size, bold, color);
@@ -2044,9 +2189,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           });
         }
       } catch (err) {
-        _iterator11.e(err);
+        _iterator13.e(err);
       } finally {
-        _iterator11.f();
+        _iterator13.f();
       }
     };
     var heading = function heading(text, side) {
@@ -2078,18 +2223,18 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       heading('Ingrédients', pdfClean(d.portions));
       var colW = (INNER - 24) / 2,
         lead = 16;
-      var _loop2 = function _loop2(_i3) {
-        if (d.ingredients[_i3].heading) {
+      var _loop2 = function _loop2(_i5) {
+        if (d.ingredients[_i5].heading) {
           room(50);
           y -= 6;
-          block(d.ingredients[_i3++].heading, {
+          block(d.ingredients[_i5++].heading, {
             bold: true
           });
-          i = _i3;
+          i = _i5;
           return 1;
         }
-        var row = [d.ingredients[_i3++]];
-        if (d.ingredients[_i3] && !d.ingredients[_i3].heading) row.push(d.ingredients[_i3++]);
+        var row = [d.ingredients[_i5++]];
+        if (d.ingredients[_i5] && !d.ingredients[_i5].heading) row.push(d.ingredients[_i5++]);
         var cells = row.map(function (l) {
           var qty = pdfClean(l.qty).trim();
           return {
@@ -2116,7 +2261,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           });
         });
         y = top - tall * lead - 2;
-        i = _i3;
+        i = _i5;
       };
       for (var i = 0; i < d.ingredients.length;) {
         if (_loop2(i)) continue;
@@ -2149,7 +2294,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       var link;
       try {
         if (/^https?:\/\//i.test(d.source)) link = new URL(d.source).href;
-      } catch (_unused4) {}
+      } catch (_unused5) {}
       y -= 16;
       block('Source : ' + d.source, {
         size: 10,
@@ -2320,16 +2465,16 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _tx.apply(this, arguments);
   }
   function _tx() {
-    _tx = _asyncToGenerator(_regeneratorRuntime().mark(function _callee51(store, mode, fn) {
+    _tx = _asyncToGenerator(_regeneratorRuntime().mark(function _callee52(store, mode, fn) {
       var db;
-      return _regeneratorRuntime().wrap(function _callee51$(_context51) {
-        while (1) switch (_context51.prev = _context51.next) {
+      return _regeneratorRuntime().wrap(function _callee52$(_context52) {
+        while (1) switch (_context52.prev = _context52.next) {
           case 0:
-            _context51.next = 2;
+            _context52.next = 2;
             return openDb();
           case 2:
-            db = _context51.sent;
-            return _context51.abrupt("return", new Promise(function (resolve, reject) {
+            db = _context52.sent;
+            return _context52.abrupt("return", new Promise(function (resolve, reject) {
               var t = db.transaction(store, mode);
               var req = fn(t.objectStore(store));
               t.oncomplete = function () {
@@ -2341,9 +2486,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             }));
           case 4:
           case "end":
-            return _context51.stop();
+            return _context52.stop();
         }
-      }, _callee51);
+      }, _callee52);
     }));
     return _tx.apply(this, arguments);
   }
@@ -2392,54 +2537,54 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _persist.apply(this, arguments);
   }
   function _persist() {
-    _persist = _asyncToGenerator(_regeneratorRuntime().mark(function _callee52(r) {
+    _persist = _asyncToGenerator(_regeneratorRuntime().mark(function _callee53(r) {
       var before;
-      return _regeneratorRuntime().wrap(function _callee52$(_context52) {
-        while (1) switch (_context52.prev = _context52.next) {
+      return _regeneratorRuntime().wrap(function _callee53$(_context53) {
+        while (1) switch (_context53.prev = _context53.next) {
           case 0:
             before = state.records.get(r.id);
             if (!(r.photoOf && r.photo)) {
-              _context52.next = 7;
+              _context53.next = 7;
               break;
             }
-            _context52.next = 4;
+            _context53.next = 4;
             return kv.set('photo:' + r.id, r.photo);
           case 4:
             delete r.photo;
-            _context52.next = 10;
+            _context53.next = 10;
             break;
           case 7:
             if (!(r.deleted && before !== null && before !== void 0 && before.photoOf)) {
-              _context52.next = 10;
+              _context53.next = 10;
               break;
             }
-            _context52.next = 10;
+            _context53.next = 10;
             return kv.delete('photo:' + r.id);
           case 10:
             remember(r);
-            _context52.prev = 11;
-            _context52.next = 14;
+            _context53.prev = 11;
+            _context53.next = 14;
             return tx('recipes', 'readwrite', function (s) {
               return s.put(r);
             });
           case 14:
-            _context52.next = 20;
+            _context53.next = 20;
             break;
           case 16:
-            _context52.prev = 16;
-            _context52.t0 = _context52["catch"](11);
+            _context53.prev = 16;
+            _context53.t0 = _context53["catch"](11);
             if (state.records.get(r.id) === r) {
               if (before) remember(before);else {
                 state.records.delete(r.id);
                 state.recipes.delete(r.id);
               }
             }
-            throw _context52.t0;
+            throw _context53.t0;
           case 20:
           case "end":
-            return _context52.stop();
+            return _context53.stop();
         }
-      }, _callee52, null, [[11, 16]]);
+      }, _callee53, null, [[11, 16]]);
     }));
     return _persist.apply(this, arguments);
   }
@@ -2447,37 +2592,37 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _saveRecipe.apply(this, arguments);
   }
   function _saveRecipe() {
-    _saveRecipe = _asyncToGenerator(_regeneratorRuntime().mark(function _callee53(r) {
+    _saveRecipe = _asyncToGenerator(_regeneratorRuntime().mark(function _callee54(r) {
       var _navigator$storage2, _navigator$storage2$p;
       var base,
-        _args53 = arguments;
-      return _regeneratorRuntime().wrap(function _callee53$(_context53) {
-        while (1) switch (_context53.prev = _context53.next) {
+        _args54 = arguments;
+      return _regeneratorRuntime().wrap(function _callee54$(_context54) {
+        while (1) switch (_context54.prev = _context54.next) {
           case 0:
-            base = _args53.length > 1 && _args53[1] !== undefined ? _args53[1] : '';
+            base = _args54.length > 1 && _args54[1] !== undefined ? _args54[1] : '';
             if (!(r.photo && r.photo.length > PHOTO_MAX)) {
-              _context53.next = 5;
+              _context54.next = 5;
               break;
             }
-            _context53.next = 4;
+            _context54.next = 4;
             return encodePhoto(r.photo);
           case 4:
-            r.photo = _context53.sent;
+            r.photo = _context54.sent;
           case 5:
             r.sync = {
               dirty: true,
               base: base
             };
-            _context53.next = 8;
+            _context54.next = 8;
             return persist(r);
           case 8:
             (_navigator$storage2 = navigator.storage) === null || _navigator$storage2 === void 0 || (_navigator$storage2$p = _navigator$storage2.persist) === null || _navigator$storage2$p === void 0 || _navigator$storage2$p.call(_navigator$storage2).catch(function () {});
             syncNow();
           case 10:
           case "end":
-            return _context53.stop();
+            return _context54.stop();
         }
-      }, _callee53);
+      }, _callee54);
     }));
     return _saveRecipe.apply(this, arguments);
   }
@@ -2497,23 +2642,23 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _saveShopping.apply(this, arguments);
   }
   function _saveShopping() {
-    _saveShopping = _asyncToGenerator(_regeneratorRuntime().mark(function _callee54(items) {
-      return _regeneratorRuntime().wrap(function _callee54$(_context54) {
-        while (1) switch (_context54.prev = _context54.next) {
+    _saveShopping = _asyncToGenerator(_regeneratorRuntime().mark(function _callee55(items) {
+      return _regeneratorRuntime().wrap(function _callee55$(_context55) {
+        while (1) switch (_context55.prev = _context55.next) {
           case 0:
             if (!(lists.mode === 'shared')) {
-              _context54.next = 7;
+              _context55.next = 7;
               break;
             }
             lists.shared.items = items;
-            _context54.next = 4;
+            _context55.next = 4;
             return kv.set('sharedList', lists.shared);
           case 4:
             syncNow();
-            _context54.next = 10;
+            _context55.next = 10;
             break;
           case 7:
-            _context54.next = 9;
+            _context55.next = 9;
             return kv.set('shopping', items);
           case 9:
             lists.own = items;
@@ -2521,9 +2666,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             updateBadge();
           case 11:
           case "end":
-            return _context54.stop();
+            return _context55.stop();
         }
-      }, _callee54);
+      }, _callee55);
     }));
     return _saveShopping.apply(this, arguments);
   }
@@ -2536,24 +2681,24 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _saveMenu.apply(this, arguments);
   }
   function _saveMenu() {
-    _saveMenu = _asyncToGenerator(_regeneratorRuntime().mark(function _callee55(items) {
+    _saveMenu = _asyncToGenerator(_regeneratorRuntime().mark(function _callee56(items) {
       var old;
-      return _regeneratorRuntime().wrap(function _callee55$(_context55) {
-        while (1) switch (_context55.prev = _context55.next) {
+      return _regeneratorRuntime().wrap(function _callee56$(_context56) {
+        while (1) switch (_context56.prev = _context56.next) {
           case 0:
             old = dayKey(addDays(new Date(), -60));
             menu.items = items.filter(function (i) {
               return i.day >= old;
             });
-            _context55.next = 4;
+            _context56.next = 4;
             return kv.set('menu', menu);
           case 4:
             syncNow();
           case 5:
           case "end":
-            return _context55.stop();
+            return _context56.stop();
         }
-      }, _callee55);
+      }, _callee56);
     }));
     return _saveMenu.apply(this, arguments);
   }
@@ -2569,64 +2714,64 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _emptyTrash.apply(this, arguments);
   }
   function _emptyTrash() {
-    _emptyTrash = _asyncToGenerator(_regeneratorRuntime().mark(function _callee56() {
-      var _iterator19, _step19, r, _i6, _arr3, p, owner;
-      return _regeneratorRuntime().wrap(function _callee56$(_context56) {
-        while (1) switch (_context56.prev = _context56.next) {
+    _emptyTrash = _asyncToGenerator(_regeneratorRuntime().mark(function _callee57() {
+      var _iterator21, _step21, r, _i8, _arr3, p, owner;
+      return _regeneratorRuntime().wrap(function _callee57$(_context57) {
+        while (1) switch (_context57.prev = _context57.next) {
           case 0:
-            _iterator19 = _createForOfIteratorHelper(trashed());
-            _context56.prev = 1;
-            _iterator19.s();
+            _iterator21 = _createForOfIteratorHelper(trashed());
+            _context57.prev = 1;
+            _iterator21.s();
           case 3:
-            if ((_step19 = _iterator19.n()).done) {
-              _context56.next = 10;
+            if ((_step21 = _iterator21.n()).done) {
+              _context57.next = 10;
               break;
             }
-            r = _step19.value;
+            r = _step21.value;
             if (!(Date.now() - r.deletedAt > TRASH_DAYS * 86400000)) {
-              _context56.next = 8;
+              _context57.next = 8;
               break;
             }
-            _context56.next = 8;
+            _context57.next = 8;
             return persist(tombstone(r));
           case 8:
-            _context56.next = 3;
+            _context57.next = 3;
             break;
           case 10:
-            _context56.next = 15;
+            _context57.next = 15;
             break;
           case 12:
-            _context56.prev = 12;
-            _context56.t0 = _context56["catch"](1);
-            _iterator19.e(_context56.t0);
+            _context57.prev = 12;
+            _context57.t0 = _context57["catch"](1);
+            _iterator21.e(_context57.t0);
           case 15:
-            _context56.prev = 15;
-            _iterator19.f();
-            return _context56.finish(15);
+            _context57.prev = 15;
+            _iterator21.f();
+            return _context57.finish(15);
           case 18:
-            _i6 = 0, _arr3 = _toConsumableArray(state.records.values());
+            _i8 = 0, _arr3 = _toConsumableArray(state.records.values());
           case 19:
-            if (!(_i6 < _arr3.length)) {
-              _context56.next = 28;
+            if (!(_i8 < _arr3.length)) {
+              _context57.next = 28;
               break;
             }
-            p = _arr3[_i6];
+            p = _arr3[_i8];
             owner = p.photoOf && state.records.get(p.photoOf);
             if (!(owner && owner.deleted && !owner.title)) {
-              _context56.next = 25;
+              _context57.next = 25;
               break;
             }
-            _context56.next = 25;
+            _context57.next = 25;
             return persist(tombstone(p));
           case 25:
-            _i6++;
-            _context56.next = 19;
+            _i8++;
+            _context57.next = 19;
             break;
           case 28:
           case "end":
-            return _context56.stop();
+            return _context57.stop();
         }
-      }, _callee56, null, [[1, 12, 15, 18]]);
+      }, _callee57, null, [[1, 12, 15, 18]]);
     }));
     return _emptyTrash.apply(this, arguments);
   }
@@ -2771,7 +2916,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   function showLogin() {
     view.innerHTML = "<form id=\"login\" class=\"empty\">".concat(icon('pot'), "<h1>Recettes de famille</h1>\n    <p>Entrez le mot de passe familial. Il ne sera demand\xE9 qu'une fois sur cet appareil.</p>\n    ").concat(isIOS && !isInstalled() ? "<p class=\"hint\"><strong>Installez d'abord l'application.</strong> Dans Safari, touchez Partager,\n      puis \xAB Sur l'\xE9cran d'accueil \xBB, et ouvrez-la depuis son ic\xF4ne.</p>" : '', "\n    <input class=\"sr\" type=\"text\" autocomplete=\"username\" value=\"").concat(esc(CONFIG.email), "\" readonly tabindex=\"-1\" aria-hidden=\"true\">\n    <input id=\"password\" type=\"password\" autocomplete=\"current-password\" required aria-label=\"Mot de passe familial\" placeholder=\"Mot de passe familial\">\n    <p id=\"loginError\" class=\"error\" role=\"alert\"></p>\n    <button class=\"btn primary wide\">Entrer</button></form>");
     $('#login').addEventListener('submit', function () {
-      var _ref11 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee17(e) {
+      var _ref13 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee17(e) {
         var _navigator$storage, _navigator$storage$pe;
         return _regeneratorRuntime().wrap(function _callee17$(_context17) {
           while (1) switch (_context17.prev = _context17.next) {
@@ -2795,7 +2940,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         }, _callee17);
       }));
       return function (_x22) {
-        return _ref11.apply(this, arguments);
+        return _ref13.apply(this, arguments);
       };
     }());
   }
@@ -2808,32 +2953,32 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _tryPassword.apply(this, arguments);
   }
   function _tryPassword() {
-    _tryPassword = _asyncToGenerator(_regeneratorRuntime().mark(function _callee57(password, errorEl, button) {
-      return _regeneratorRuntime().wrap(function _callee57$(_context57) {
-        while (1) switch (_context57.prev = _context57.next) {
+    _tryPassword = _asyncToGenerator(_regeneratorRuntime().mark(function _callee58(password, errorEl, button) {
+      return _regeneratorRuntime().wrap(function _callee58$(_context58) {
+        while (1) switch (_context58.prev = _context58.next) {
           case 0:
             button.disabled = true;
             errorEl.textContent = '';
-            _context57.prev = 2;
-            _context57.next = 5;
+            _context58.prev = 2;
+            _context58.next = 5;
             return sync.signIn(password);
           case 5:
-            return _context57.abrupt("return", true);
+            return _context58.abrupt("return", true);
           case 8:
-            _context57.prev = 8;
-            _context57.t0 = _context57["catch"](2);
-            console.warn(_context57.t0);
-            errorEl.textContent = PASSWORD_ERRORS[_context57.t0.kind] || 'La base familiale ne répond pas. Vérifiez les réglages de config.js.';
-            return _context57.abrupt("return", false);
+            _context58.prev = 8;
+            _context58.t0 = _context58["catch"](2);
+            console.warn(_context58.t0);
+            errorEl.textContent = PASSWORD_ERRORS[_context58.t0.kind] || 'La base familiale ne répond pas. Vérifiez les réglages de config.js.';
+            return _context58.abrupt("return", false);
           case 13:
-            _context57.prev = 13;
+            _context58.prev = 13;
             button.disabled = false;
-            return _context57.finish(13);
+            return _context58.finish(13);
           case 16:
           case "end":
-            return _context57.stop();
+            return _context58.stop();
         }
-      }, _callee57, null, [[2, 8, 13, 16]]);
+      }, _callee58, null, [[2, 8, 13, 16]]);
     }));
     return _tryPassword.apply(this, arguments);
   }
@@ -2845,8 +2990,8 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     if (on === !el.hidden) return;
     if (on) closeSheet();
     el.hidden = !on;
-    for (var _i4 = 0, _arr2 = [view, $('#tabs')]; _i4 < _arr2.length; _i4++) {
-      var part = _arr2[_i4];
+    for (var _i6 = 0, _arr2 = [view, $('#tabs')]; _i6 < _arr2.length; _i6++) {
+      var part = _arr2[_i6];
       part.inert = on;
     }
     if (!on) {
@@ -2855,7 +3000,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }
     el.innerHTML = "<form class=\"empty\">".concat(icon('lock'), "<h2>Application verrouill\xE9e</h2>\n    <button type=\"button\" class=\"btn primary wide\" data-act=\"unlock\">D\xE9verrouiller</button>\n    <details><summary>Utiliser le mot de passe familial</summary>\n      <input type=\"password\" autocomplete=\"current-password\" required aria-label=\"Mot de passe familial\">\n      <button class=\"btn wide\">Entrer</button></details>\n    <p class=\"error\" role=\"alert\"></p></form>");
     $('form', el).addEventListener('submit', function () {
-      var _ref12 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee18(e) {
+      var _ref14 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee18(e) {
         return _regeneratorRuntime().wrap(function _callee18$(_context18) {
           while (1) switch (_context18.prev = _context18.next) {
             case 0:
@@ -2877,7 +3022,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         }, _callee18);
       }));
       return function (_x26) {
-        return _ref12.apply(this, arguments);
+        return _ref14.apply(this, arguments);
       };
     }());
     $('button', el).focus();
@@ -2990,9 +3135,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       return [c, shown.filter(function (r) {
         return r.category === c;
       })];
-    }).filter(function (_ref13) {
-      var _ref14 = _slicedToArray(_ref13, 2),
-        list = _ref14[1];
+    }).filter(function (_ref15) {
+      var _ref16 = _slicedToArray(_ref15, 2),
+        list = _ref16[1];
       return list.length;
     });
     var grid = function grid(list) {
@@ -3000,10 +3145,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         return "\n    <li><a class=\"card\" href=\"#/recette/".concat(esc(r.id), "\">\n      <span class=\"thumb\">").concat(photoHtml(r)).concat(r.favorite ? "<i class=\"fav\" title=\"Favori\">".concat(icon('heart'), "</i>") : '', "</span>\n      <strong>").concat(esc(r.title), "</strong>\n      <small>").concat(esc([r.category, r.prep + r.cook ? formatMinutes(r.prep + r.cook) : ''].filter(Boolean).join(', ')), "</small></a></li>");
       }).join(''), "</ul>");
     };
-    out.innerHTML = shown.length ? groups.map(function (_ref15) {
-      var _ref16 = _slicedToArray(_ref15, 2),
-        c = _ref16[0],
-        list = _ref16[1];
+    out.innerHTML = shown.length ? groups.map(function (_ref17) {
+      var _ref18 = _slicedToArray(_ref17, 2),
+        c = _ref18[0],
+        list = _ref18[1];
       return (types.includes(state.filter) ? '' : "<h2 class=\"type\">".concat(esc(c), "</h2>")) + grid(list);
     }).join('') : "<div class=\"empty\"><p>Aucune recette ne correspond. Essayez un autre mot ou un autre type.".concat(state.quick ? ' Le filtre « 30 min max » ne montre que les recettes dont les temps sont remplis.' : '').concat(state.temp ? ' Les filtres « Chaud » et « Froid » ne montrent que les recettes où c\'est précisé.' : '', "</p></div>");
   }
@@ -3032,44 +3177,44 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }).join(''), "</div>") : '', "\n      ").concat(r.steps.length ? "<a class=\"btn primary wide\" href=\"#/cuisiner/".concat(esc(r.id), "\">Commencer \xE0 cuisiner</a>") : '', "\n      ").concat(r.ingredients.length ? "<section><div class=\"row\"><h2>Ingr\xE9dients</h2>\n        <div class=\"stepper\"><button data-act=\"less\" aria-label=\"Moins de portions\" ".concat(n <= 1 ? 'disabled' : '', ">").concat(icon('minus'), "</button>\n          <span aria-live=\"polite\"><b>").concat(n, "</b> ").concat(n > 1 ? 'portions' : 'portion', "</span>\n          <button data-act=\"more\" aria-label=\"Plus de portions\">").concat(icon('plus'), "</button></div></div>\n        ").concat(ingredientsHtml(r), "\n        <button class=\"btn wide\" data-act=\"shop\">Ajouter \xE0 la liste de courses</button></section>") : '', "\n      <button class=\"btn wide\" data-act=\"plan\">Ajouter au menu</button>\n      <button class=\"btn wide\" data-act=\"duplicate\">Cr\xE9er une variante</button></div><div>\n      ").concat(r.steps.length ? "<section><h2>\xC9tapes</h2><ol class=\"steps\">".concat(r.steps.map(function (s) {
       return "<li>".concat(esc(s), "</li>");
     }).join(''), "</ol></section>") : '', "\n      ").concat(r.notes ? "<section><h2>Notes</h2><p class=\"notes\">".concat(esc(r.notes), "</p></section>") : '', "\n      ").concat(r.source ? "<p class=\"meta\">Source : ".concat(url ? "<a href=\"".concat(esc(r.source), "\" target=\"_blank\" rel=\"noopener noreferrer\">").concat(esc(r.source), "</a>") : esc(r.source), "</p>") : '', "\n    </div></article>");
-    var _iterator12 = _createForOfIteratorHelper(view.querySelectorAll('.strip button')),
-      _step12;
+    var _iterator14 = _createForOfIteratorHelper(view.querySelectorAll('.strip button')),
+      _step14;
     try {
-      for (_iterator12.s(); !(_step12 = _iterator12.n()).done;) {
-        var b = _step12.value;
+      for (_iterator14.s(); !(_step14 = _iterator14.n()).done;) {
+        var b = _step14.value;
         fillPhoto(b);
       }
     } catch (err) {
-      _iterator12.e(err);
+      _iterator14.e(err);
     } finally {
-      _iterator12.f();
+      _iterator14.f();
     }
   }
   function fillPhoto(_x27) {
     return _fillPhoto.apply(this, arguments);
   }
   function _fillPhoto() {
-    _fillPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee58(el) {
+    _fillPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee59(el) {
       var photo;
-      return _regeneratorRuntime().wrap(function _callee58$(_context58) {
-        while (1) switch (_context58.prev = _context58.next) {
+      return _regeneratorRuntime().wrap(function _callee59$(_context59) {
+        while (1) switch (_context59.prev = _context59.next) {
           case 0:
-            _context58.next = 2;
+            _context59.next = 2;
             return loadPhoto({
               id: el.dataset.id
             }).catch(function () {
               return '';
             });
           case 2:
-            photo = _context58.sent;
+            photo = _context59.sent;
             if (photo) el.innerHTML = photoHtml({
               photo: photo
             });
           case 4:
           case "end":
-            return _context58.stop();
+            return _context59.stop();
         }
-      }, _callee58);
+      }, _callee59);
     }));
     return _fillPhoto.apply(this, arguments);
   }
@@ -3089,14 +3234,14 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _pdfPhoto.apply(this, arguments);
   }
   function _pdfPhoto() {
-    _pdfPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee59(url) {
+    _pdfPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee60(url) {
       var img, w, h, k, c, g;
-      return _regeneratorRuntime().wrap(function _callee59$(_context59) {
-        while (1) switch (_context59.prev = _context59.next) {
+      return _regeneratorRuntime().wrap(function _callee60$(_context60) {
+        while (1) switch (_context60.prev = _context60.next) {
           case 0:
             img = new Image();
             img.src = url;
-            _context59.next = 4;
+            _context60.next = 4;
             return img.decode();
           case 4:
             w = img.naturalWidth, h = Math.min(img.naturalHeight, w / 2), k = Math.min(1, 1200 / w);
@@ -3107,16 +3252,16 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             g.fillStyle = '#fff';
             g.fillRect(0, 0, c.width, c.height);
             g.drawImage(img, 0, (img.naturalHeight - h) / 2, w, h, 0, 0, c.width, c.height);
-            return _context59.abrupt("return", {
+            return _context60.abrupt("return", {
               jpeg: atob(c.toDataURL('image/jpeg', 0.85).split(',')[1]),
               width: c.width,
               height: c.height
             });
           case 13:
           case "end":
-            return _context59.stop();
+            return _context60.stop();
         }
-      }, _callee59);
+      }, _callee60);
     }));
     return _pdfPhoto.apply(this, arguments);
   }
@@ -3124,53 +3269,53 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _makePdf.apply(this, arguments);
   }
   function _makePdf() {
-    _makePdf = _asyncToGenerator(_regeneratorRuntime().mark(function _callee60(r) {
+    _makePdf = _asyncToGenerator(_regeneratorRuntime().mark(function _callee61(r) {
       var n, data;
-      return _regeneratorRuntime().wrap(function _callee60$(_context60) {
-        while (1) switch (_context60.prev = _context60.next) {
+      return _regeneratorRuntime().wrap(function _callee61$(_context61) {
+        while (1) switch (_context61.prev = _context61.next) {
           case 0:
             n = servingsOf(r);
-            _context60.t0 = r.title;
-            _context60.t1 = infos(r);
-            _context60.t2 = "".concat(n, " portion").concat(n > 1 ? 's' : '');
-            _context60.t3 = scaledLines(r);
-            _context60.t4 = r.steps;
-            _context60.t5 = r.notes;
-            _context60.t6 = r.source;
+            _context61.t0 = r.title;
+            _context61.t1 = infos(r);
+            _context61.t2 = "".concat(n, " portion").concat(n > 1 ? 's' : '');
+            _context61.t3 = scaledLines(r);
+            _context61.t4 = r.steps;
+            _context61.t5 = r.notes;
+            _context61.t6 = r.source;
             if (!r.photo) {
-              _context60.next = 14;
+              _context61.next = 14;
               break;
             }
-            _context60.next = 11;
+            _context61.next = 11;
             return pdfPhoto(r.photo).catch(function () {
               return null;
             });
           case 11:
-            _context60.t7 = _context60.sent;
-            _context60.next = 15;
+            _context61.t7 = _context61.sent;
+            _context61.next = 15;
             break;
           case 14:
-            _context60.t7 = null;
+            _context61.t7 = null;
           case 15:
-            _context60.t8 = _context60.t7;
+            _context61.t8 = _context61.t7;
             data = {
-              title: _context60.t0,
-              meta: _context60.t1,
-              portions: _context60.t2,
-              ingredients: _context60.t3,
-              steps: _context60.t4,
-              notes: _context60.t5,
-              source: _context60.t6,
-              photo: _context60.t8
+              title: _context61.t0,
+              meta: _context61.t1,
+              portions: _context61.t2,
+              ingredients: _context61.t3,
+              steps: _context61.t4,
+              notes: _context61.t5,
+              source: _context61.t6,
+              photo: _context61.t8
             };
-            return _context60.abrupt("return", new File([recipePdf(data)], pdfFileName(r.title), {
+            return _context61.abrupt("return", new File([recipePdf(data)], pdfFileName(r.title), {
               type: 'application/pdf'
             }));
           case 18:
           case "end":
-            return _context60.stop();
+            return _context61.stop();
         }
-      }, _callee60);
+      }, _callee61);
     }));
     return _makePdf.apply(this, arguments);
   }
@@ -3178,52 +3323,52 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _openShare.apply(this, arguments);
   }
   function _openShare() {
-    _openShare = _asyncToGenerator(_regeneratorRuntime().mark(function _callee61(_ref17) {
+    _openShare = _asyncToGenerator(_regeneratorRuntime().mark(function _callee62(_ref19) {
       var title, note, text, make, el, button, _navigator$canShare2, _navigator2, file;
-      return _regeneratorRuntime().wrap(function _callee61$(_context61) {
-        while (1) switch (_context61.prev = _context61.next) {
+      return _regeneratorRuntime().wrap(function _callee62$(_context62) {
+        while (1) switch (_context62.prev = _context62.next) {
           case 0:
-            title = _ref17.title, note = _ref17.note, text = _ref17.text, make = _ref17.make;
+            title = _ref19.title, note = _ref19.note, text = _ref19.text, make = _ref19.make;
             el = $('#sheet');
             shareFile = null;
             shareText = text;
             el.innerHTML = "<h2 id=\"sheetTitle\">".concat(title, "</h2>\n    <p class=\"meta\">").concat(canSave ? note : 'Cet appareil est trop ancien pour créer le PDF. Faites-le depuis un appareil plus récent.', "</p>\n    ").concat(canSave ? '<button class="btn primary wide" data-act="sharepdf" disabled>Préparation du PDF…</button>' : '', "\n    <button class=\"btn wide\" data-act=\"sharetext\">").concat(navigator.share ? 'Envoyer en texte' : canSave ? 'Copier le texte' : 'Envoyer par e-mail', "</button>\n    <button class=\"btn wide\" data-act=\"closesheet\">Annuler</button>");
             el.showModal();
             if (canSave) {
-              _context61.next = 8;
+              _context62.next = 8;
               break;
             }
-            return _context61.abrupt("return");
+            return _context62.abrupt("return");
           case 8:
             button = $('[data-act=sharepdf]', el);
-            _context61.prev = 9;
-            _context61.next = 12;
+            _context62.prev = 9;
+            _context62.next = 12;
             return make();
           case 12:
-            file = _context61.sent;
+            file = _context62.sent;
             if (button.isConnected) {
-              _context61.next = 15;
+              _context62.next = 15;
               break;
             }
-            return _context61.abrupt("return");
+            return _context62.abrupt("return");
           case 15:
             shareFile = file;
             button.textContent = sendsFiles && (_navigator$canShare2 = (_navigator2 = navigator).canShare) !== null && _navigator$canShare2 !== void 0 && _navigator$canShare2.call(_navigator2, {
               files: [file]
             }) ? 'Envoyer en PDF' : 'Télécharger le PDF';
             button.disabled = false;
-            _context61.next = 24;
+            _context62.next = 24;
             break;
           case 20:
-            _context61.prev = 20;
-            _context61.t0 = _context61["catch"](9);
-            console.error(_context61.t0);
+            _context62.prev = 20;
+            _context62.t0 = _context62["catch"](9);
+            console.error(_context62.t0);
             button.textContent = "Le PDF n'a pas pu être créé";
           case 24:
           case "end":
-            return _context61.stop();
+            return _context62.stop();
         }
-      }, _callee61, null, [[9, 20]]);
+      }, _callee62, null, [[9, 20]]);
     }));
     return _openShare.apply(this, arguments);
   }
@@ -3250,13 +3395,13 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   var formExtra = [];
   var draft = null;
   function showForm(r) {
-    var _ref18;
+    var _ref20;
     var copy = r ? null : draft;
     draft = null;
     formRecipe = r || null;
     formDirty = false;
     photoBusy = false;
-    formPhoto = ((_ref18 = r || copy) === null || _ref18 === void 0 ? void 0 : _ref18.photo) || '';
+    formPhoto = ((_ref20 = r || copy) === null || _ref20 === void 0 ? void 0 : _ref20.photo) || '';
     formExtra = (copy === null || copy === void 0 ? void 0 : copy.extra) || (r ? photosOf(r.id).map(function (p) {
       return {
         id: p.id,
@@ -3275,12 +3420,12 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       source: ''
     };
     var cats = !v.category || CATEGORIES.includes(v.category) ? CATEGORIES : [].concat(CATEGORIES, [v.category]);
-    view.innerHTML = "<form id=\"form\" autocomplete=\"off\">\n    <header class=\"bar\"><button type=\"button\" class=\"btn small\" data-act=\"cancel\">Annuler</button>\n      <h1 class=\"mid\">".concat(r ? 'Modifier' : 'Nouvelle recette', "</h1><button class=\"btn small primary\">Enregistrer</button></header>\n    <div class=\"fields\">\n      ").concat(r || copy ? '' : '<button type="button" class="btn wide" data-act="paste">Coller une recette copiée ailleurs</button>', "\n      <div class=\"photo\"><div id=\"preview\"></div>\n        <label class=\"btn\">Choisir une photo<input id=\"photo\" type=\"file\" accept=\"image/*\"></label>\n        <button type=\"button\" class=\"btn\" data-act=\"nophoto\" id=\"nophoto\">Retirer</button></div>\n      <div class=\"extras\"><strong>Autres photos</strong><small>Une fiche manuscrite ou les \xE9tapes, par exemple. ").concat(EXTRA_MAX, " au plus.</small>\n        <div class=\"strip\" id=\"extras\"></div>\n        <label class=\"btn\" id=\"addextra\">Ajouter une photo<input id=\"extra\" type=\"file\" accept=\"image/*\" multiple></label></div>\n      <label>Titre<input name=\"title\" required maxlength=\"200\" value=\"").concat(esc(v.title), "\"></label>\n      <label>Type<select name=\"category\" required>").concat(v.category ? '' : '<option value="" disabled selected>Choisir un type</option>').concat(cats.map(function (c) {
+    view.innerHTML = "<form id=\"form\" autocomplete=\"off\">\n    <header class=\"bar\"><button type=\"button\" class=\"btn small\" data-act=\"cancel\">Annuler</button>\n      <h1 class=\"mid\">".concat(r ? 'Modifier' : 'Nouvelle recette', "</h1><button class=\"btn small primary\">Enregistrer</button></header>\n    <div class=\"fields\">\n      ").concat(r || copy ? '' : '<button type="button" class="btn wide" data-act="paste">Importer depuis un lien ou un texte</button>', "\n      <div class=\"photo\"><div id=\"preview\"></div>\n        <label class=\"btn\">Choisir une photo<input id=\"photo\" type=\"file\" accept=\"image/*\"></label>\n        <button type=\"button\" class=\"btn\" data-act=\"nophoto\" id=\"nophoto\">Retirer</button></div>\n      <div class=\"extras\"><strong>Autres photos</strong><small>Une fiche manuscrite ou les \xE9tapes, par exemple. ").concat(EXTRA_MAX, " au plus.</small>\n        <div class=\"strip\" id=\"extras\"></div>\n        <label class=\"btn\" id=\"addextra\">Ajouter une photo<input id=\"extra\" type=\"file\" accept=\"image/*\" multiple></label></div>\n      <label>Titre<input name=\"title\" required maxlength=\"200\" value=\"").concat(esc(v.title), "\"></label>\n      <label>Type<select name=\"category\" required>").concat(v.category ? '' : '<option value="" disabled selected>Choisir un type</option>').concat(cats.map(function (c) {
       return "<option".concat(c === v.category ? ' selected' : '', ">").concat(esc(c), "</option>");
-    }).join(''), "</select></label>\n      <label>Se sert<select name=\"temp\">").concat([['', 'Non précisé'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['deux', 'Chaud ou froid']].map(function (_ref19) {
-      var _ref20 = _slicedToArray(_ref19, 2),
-        value = _ref20[0],
-        label = _ref20[1];
+    }).join(''), "</select></label>\n      <label>Se sert<select name=\"temp\">").concat([['', 'Non précisé'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['deux', 'Chaud ou froid']].map(function (_ref21) {
+      var _ref22 = _slicedToArray(_ref21, 2),
+        value = _ref22[0],
+        label = _ref22[1];
       return "<option value=\"".concat(value, "\"").concat(value === (v.temp || '') ? ' selected' : '', ">").concat(label, "</option>");
     }).join(''), "</select></label>\n      <div class=\"three\">\n        <label>Portions<input name=\"servings\" type=\"number\" inputmode=\"numeric\" min=\"1\" max=\"999\" required value=\"").concat(v.servings, "\"></label>\n        <label>Pr\xE9p. (min)<input name=\"prep\" type=\"number\" inputmode=\"numeric\" min=\"0\" max=\"9999\" value=\"").concat(v.prep || '', "\"></label>\n        <label>Cuisson (min)<input name=\"cook\" type=\"number\" inputmode=\"numeric\" min=\"0\" max=\"9999\" value=\"").concat(v.cook || '', "\"></label></div>\n      <label>Ingr\xE9dients<small>Un par ligne, quantit\xE9 en premier. Une ligne finie par \xAB : \xBB devient un sous-titre.</small>\n        <textarea name=\"ingredients\" rows=\"7\" placeholder=\"250 g de farine&#10;4 \u0153ufs&#10;1/2 l de lait\">").concat(esc(v.ingredients.join('\n')), "</textarea></label>\n      <label>\xC9tapes<small>Une par ligne.</small>\n        <textarea name=\"steps\" rows=\"8\" placeholder=\"M\xE9langer la farine et les \u0153ufs.&#10;Laisser reposer 30 min.\">").concat(esc(v.steps.join('\n')), "</textarea></label>\n      <label>Notes<textarea name=\"notes\" rows=\"3\">").concat(esc(v.notes), "</textarea></label>\n      <label>Source<input name=\"source\" placeholder=\"Lien, livre, personne\" value=\"").concat(esc(v.source), "\"></label>\n      ").concat(r ? '<button type="button" class="btn danger wide" data-act="delete">Supprimer la recette</button>' : '', "\n    </div></form>");
     var form = $('#form');
@@ -3297,7 +3442,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     Promise.all(formExtra.filter(function (p) {
       return !p.photo;
     }).map(function () {
-      var _ref21 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee19(p) {
+      var _ref23 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee19(p) {
         return _regeneratorRuntime().wrap(function _callee19$(_context19) {
           while (1) switch (_context19.prev = _context19.next) {
             case 0:
@@ -3321,7 +3466,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         }, _callee19);
       }));
       return function (_x31) {
-        return _ref21.apply(this, arguments);
+        return _ref23.apply(this, arguments);
       };
     }())).then(function () {
       if ($('#form') === form) renderPreview();
@@ -3343,7 +3488,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _encodePhoto.apply(this, arguments);
   }
   function _encodePhoto() {
-    _encodePhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee62(url) {
+    _encodePhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee63(url) {
       var largest,
         turn,
         img,
@@ -3355,19 +3500,20 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         h,
         g,
         data,
-        _args62 = arguments;
-      return _regeneratorRuntime().wrap(function _callee62$(_context62) {
-        while (1) switch (_context62.prev = _context62.next) {
+        _args63 = arguments;
+      return _regeneratorRuntime().wrap(function _callee63$(_context63) {
+        while (1) switch (_context63.prev = _context63.next) {
           case 0:
-            largest = _args62.length > 1 && _args62[1] !== undefined ? _args62[1] : 1200;
-            turn = _args62.length > 2 && _args62[2] !== undefined ? _args62[2] : 1;
+            largest = _args63.length > 1 && _args63[1] !== undefined ? _args63[1] : 1200;
+            turn = _args63.length > 2 && _args63[2] !== undefined ? _args63[2] : 1;
             img = new Image();
+            if (/^https:/.test(url)) img.crossOrigin = 'anonymous';
             img.src = url;
-            _context62.next = 6;
+            _context63.next = 7;
             return img.decode();
-          case 6:
-            side = largest, quality = 0.82;
           case 7:
+            side = largest, quality = 0.82;
+          case 8:
             k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
             c = document.createElement('canvas');
             w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
@@ -3380,19 +3526,19 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             g.drawImage(img, 0, 0, w, h);
             data = c.toDataURL('image/jpeg', quality);
             if (!(data.length <= PHOTO_MAX)) {
-              _context62.next = 20;
+              _context63.next = 21;
               break;
             }
-            return _context62.abrupt("return", data);
-          case 20:
+            return _context63.abrupt("return", data);
+          case 21:
             side *= 0.8, quality = 0.75;
-            _context62.next = 7;
+            _context63.next = 8;
             break;
-          case 23:
+          case 24:
           case "end":
-            return _context62.stop();
+            return _context63.stop();
         }
-      }, _callee62);
+      }, _callee63);
     }));
     return _encodePhoto.apply(this, arguments);
   }
@@ -3400,125 +3546,251 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _pickPhoto.apply(this, arguments);
   }
   function _pickPhoto() {
-    _pickPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee63(e) {
-      var extra, files, form, room, _iterator20, _step20, file, url, photo;
-      return _regeneratorRuntime().wrap(function _callee63$(_context63) {
-        while (1) switch (_context63.prev = _context63.next) {
+    _pickPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee64(e) {
+      var extra, files, form, room, _iterator22, _step22, file, url, photo;
+      return _regeneratorRuntime().wrap(function _callee64$(_context64) {
+        while (1) switch (_context64.prev = _context64.next) {
           case 0:
             extra = e.target.id === 'extra';
             files = _toConsumableArray(e.target.files);
             e.target.value = '';
             if (files.length) {
-              _context63.next = 5;
+              _context64.next = 5;
               break;
             }
-            return _context63.abrupt("return");
+            return _context64.abrupt("return");
           case 5:
             if (!photoBusy) {
-              _context63.next = 7;
+              _context64.next = 7;
               break;
             }
-            return _context63.abrupt("return", toast('La photo est encore en préparation.'));
+            return _context64.abrupt("return", toast('La photo est encore en préparation.'));
           case 7:
             form = $('#form'), room = extra ? EXTRA_MAX - formExtra.length : 1;
             if (files.length > room) toast("".concat(EXTRA_MAX, " autres photos au plus : les derni\xE8res n'ont pas \xE9t\xE9 ajout\xE9es."));
             files = files.slice(0, room);
             photoBusy = true;
-            _iterator20 = _createForOfIteratorHelper(files);
-            _context63.prev = 12;
-            _iterator20.s();
+            _iterator22 = _createForOfIteratorHelper(files);
+            _context64.prev = 12;
+            _iterator22.s();
           case 14:
-            if ((_step20 = _iterator20.n()).done) {
-              _context63.next = 47;
+            if ((_step22 = _iterator22.n()).done) {
+              _context64.next = 47;
               break;
             }
-            file = _step20.value;
+            file = _step22.value;
             url = URL.createObjectURL(file);
-            _context63.prev = 17;
-            _context63.t0 = encodePhoto;
-            _context63.t1 = url;
-            _context63.t2 = extra ? 1600 : 1200;
+            _context64.prev = 17;
+            _context64.t0 = encodePhoto;
+            _context64.t1 = url;
+            _context64.t2 = extra ? 1600 : 1200;
             if (!window.photoTurn) {
-              _context63.next = 27;
+              _context64.next = 27;
               break;
             }
-            _context63.next = 24;
+            _context64.next = 24;
             return window.photoTurn(file);
           case 24:
-            _context63.t3 = _context63.sent;
-            _context63.next = 28;
+            _context64.t3 = _context64.sent;
+            _context64.next = 28;
             break;
           case 27:
-            _context63.t3 = 1;
+            _context64.t3 = 1;
           case 28:
-            _context63.t4 = _context63.t3;
-            _context63.next = 31;
-            return (0, _context63.t0)(_context63.t1, _context63.t2, _context63.t4);
+            _context64.t4 = _context64.t3;
+            _context64.next = 31;
+            return (0, _context64.t0)(_context64.t1, _context64.t2, _context64.t4);
           case 31:
-            photo = _context63.sent;
+            photo = _context64.sent;
             if (!($('#form') !== form)) {
-              _context63.next = 34;
+              _context64.next = 34;
               break;
             }
-            return _context63.abrupt("return");
+            return _context64.abrupt("return");
           case 34:
             if (extra) formExtra.push({
               photo: photo
             });else formPhoto = photo;
             formDirty = true;
             renderPreview();
-            _context63.next = 42;
+            _context64.next = 42;
             break;
           case 39:
-            _context63.prev = 39;
-            _context63.t5 = _context63["catch"](17);
+            _context64.prev = 39;
+            _context64.t5 = _context64["catch"](17);
             toast("Cette image n'a pas pu être lue. Essayez-en une autre.");
           case 42:
-            _context63.prev = 42;
+            _context64.prev = 42;
             URL.revokeObjectURL(url);
-            return _context63.finish(42);
+            return _context64.finish(42);
           case 45:
-            _context63.next = 14;
+            _context64.next = 14;
             break;
           case 47:
-            _context63.next = 52;
+            _context64.next = 52;
             break;
           case 49:
-            _context63.prev = 49;
-            _context63.t6 = _context63["catch"](12);
-            _iterator20.e(_context63.t6);
+            _context64.prev = 49;
+            _context64.t6 = _context64["catch"](12);
+            _iterator22.e(_context64.t6);
           case 52:
-            _context63.prev = 52;
-            _iterator20.f();
-            return _context63.finish(52);
+            _context64.prev = 52;
+            _iterator22.f();
+            return _context64.finish(52);
           case 55:
             if ($('#form') === form) photoBusy = false;
           case 56:
           case "end":
-            return _context63.stop();
+            return _context64.stop();
         }
-      }, _callee63, null, [[12, 49, 52, 55], [17, 39, 42, 45]]);
+      }, _callee64, null, [[12, 49, 52, 55], [17, 39, 42, 45]]);
     }));
     return _pickPhoto.apply(this, arguments);
   }
-  function submitForm(_x34, _x35) {
+  var READER = 'https://r.jina.ai/';
+  function readLink(_x34) {
+    return _readLink.apply(this, arguments);
+  }
+  function _readLink() {
+    _readLink = _asyncToGenerator(_regeneratorRuntime().mark(function _callee65(link) {
+      var res, html, _AbortSignal$timeout2, _AbortSignal2, p;
+      return _regeneratorRuntime().wrap(function _callee65$(_context65) {
+        while (1) switch (_context65.prev = _context65.next) {
+          case 0:
+            _context65.prev = 0;
+            _context65.next = 3;
+            return fetch(READER + link, {
+              headers: {
+                'X-Return-Format': 'html'
+              },
+              signal: (_AbortSignal$timeout2 = (_AbortSignal2 = AbortSignal).timeout) === null || _AbortSignal$timeout2 === void 0 ? void 0 : _AbortSignal$timeout2.call(_AbortSignal2, 45000)
+            });
+          case 3:
+            res = _context65.sent;
+            _context65.next = 6;
+            return res.text();
+          case 6:
+            html = _context65.sent;
+            _context65.next = 12;
+            break;
+          case 9:
+            _context65.prev = 9;
+            _context65.t0 = _context65["catch"](0);
+            throw new Error("La page n'a pas pu être lue. Vérifiez la connexion, puis réessayez.");
+          case 12:
+            if (!(res.status === 429)) {
+              _context65.next = 14;
+              break;
+            }
+            throw new Error('Trop de recettes importées à la suite. Réessayez dans une minute.');
+          case 14:
+            p = res.ok ? parseRecipePage(html, link) : null;
+            if (p) {
+              _context65.next = 17;
+              break;
+            }
+            throw new Error("Pas de recette trouvée à cette adresse. Copiez plutôt le texte de la recette, puis collez-le ici.");
+          case 17:
+            return _context65.abrupt("return", p);
+          case 18:
+          case "end":
+            return _context65.stop();
+        }
+      }, _callee65, null, [[0, 9]]);
+    }));
+    return _readLink.apply(this, arguments);
+  }
+  var formFilled = function formFilled(f) {
+    return !!(f.title.value || f.ingredients.value || f.steps.value);
+  };
+  function fillForm(f, p) {
+    for (var _i7 = 0, _Object$entries2 = Object.entries({
+        title: p.title,
+        servings: p.servings || 4,
+        prep: p.prep || '',
+        cook: p.cook || '',
+        ingredients: p.ingredients.join('\n'),
+        steps: p.steps.join('\n'),
+        notes: p.notes,
+        source: p.source
+      }); _i7 < _Object$entries2.length; _i7++) {
+      var _Object$entries2$_i = _slicedToArray(_Object$entries2[_i7], 2),
+        name = _Object$entries2$_i[0],
+        value = _Object$entries2$_i[1];
+      f[name].value = value;
+    }
+    if (p.category) f.category.value = p.category;
+    formDirty = true;
+  }
+  function importPhoto(_x35, _x36) {
+    return _importPhoto.apply(this, arguments);
+  }
+  function _importPhoto() {
+    _importPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee66(form, url) {
+      var photo;
+      return _regeneratorRuntime().wrap(function _callee66$(_context66) {
+        while (1) switch (_context66.prev = _context66.next) {
+          case 0:
+            if (!(!url || formPhoto || photoBusy)) {
+              _context66.next = 2;
+              break;
+            }
+            return _context66.abrupt("return");
+          case 2:
+            photoBusy = true;
+            _context66.prev = 3;
+            _context66.next = 6;
+            return Promise.race([encodePhoto(url), new Promise(function (ok, ko) {
+              setTimeout(function () {
+                return ko(new Error('trop long'));
+              }, 20000);
+            })]);
+          case 6:
+            photo = _context66.sent;
+            if (!($('#form') !== form)) {
+              _context66.next = 9;
+              break;
+            }
+            return _context66.abrupt("return");
+          case 9:
+            formPhoto = photo;
+            renderPreview();
+            _context66.next = 16;
+            break;
+          case 13:
+            _context66.prev = 13;
+            _context66.t0 = _context66["catch"](3);
+            if ($('#form') === form) toast("La photo n'a pas pu être récupérée. Vous pouvez en ajouter une.");
+          case 16:
+            _context66.prev = 16;
+            if ($('#form') === form) photoBusy = false;
+            return _context66.finish(16);
+          case 19:
+          case "end":
+            return _context66.stop();
+        }
+      }, _callee66, null, [[3, 13, 16, 19]]);
+    }));
+    return _importPhoto.apply(this, arguments);
+  }
+  function submitForm(_x37, _x38) {
     return _submitForm.apply(this, arguments);
   }
   function _submitForm() {
-    _submitForm = _asyncToGenerator(_regeneratorRuntime().mark(function _callee64(form, old) {
-      var f, _i7, _Array$from, el, r, extra, kept, _iterator21, _step21, p, _iterator22, _step22, _step22$value, i, _p, id;
-      return _regeneratorRuntime().wrap(function _callee64$(_context64) {
-        while (1) switch (_context64.prev = _context64.next) {
+    _submitForm = _asyncToGenerator(_regeneratorRuntime().mark(function _callee67(form, old) {
+      var f, _i9, _Array$from2, el, r, extra, kept, _iterator23, _step23, p, _iterator24, _step24, _step24$value, i, _p2, id;
+      return _regeneratorRuntime().wrap(function _callee67$(_context67) {
+        while (1) switch (_context67.prev = _context67.next) {
           case 0:
             if (!photoBusy) {
-              _context64.next = 2;
+              _context67.next = 2;
               break;
             }
-            return _context64.abrupt("return", toast('La photo est encore en préparation.'));
+            return _context67.abrupt("return", toast('La photo est encore en préparation.'));
           case 2:
             f = {};
-            for (_i7 = 0, _Array$from = Array.from(form.elements); _i7 < _Array$from.length; _i7++) {
-              el = _Array$from[_i7];
+            for (_i9 = 0, _Array$from2 = Array.from(form.elements); _i9 < _Array$from2.length; _i9++) {
+              el = _Array$from2[_i9];
               if (el.name) f[el.name] = el.value;
             }
             r = cleanRecipe({
@@ -3538,90 +3810,90 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               updatedAt: Date.now()
             }, uid);
             if (r) {
-              _context64.next = 7;
+              _context67.next = 7;
               break;
             }
-            return _context64.abrupt("return", toast('Donnez un titre à la recette.'));
+            return _context67.abrupt("return", toast('Donnez un titre à la recette.'));
           case 7:
             extra = formExtra, kept = new Set(extra.map(function (p) {
               return p.id;
             }));
-            _context64.next = 10;
+            _context67.next = 10;
             return saveRecipe(r, old === null || old === void 0 ? void 0 : old.sync.base);
           case 10:
-            _iterator21 = _createForOfIteratorHelper(old ? photosOf(r.id) : []);
-            _context64.prev = 11;
-            _iterator21.s();
+            _iterator23 = _createForOfIteratorHelper(old ? photosOf(r.id) : []);
+            _context67.prev = 11;
+            _iterator23.s();
           case 13:
-            if ((_step21 = _iterator21.n()).done) {
-              _context64.next = 20;
+            if ((_step23 = _iterator23.n()).done) {
+              _context67.next = 20;
               break;
             }
-            p = _step21.value;
+            p = _step23.value;
             if (kept.has(p.id)) {
-              _context64.next = 18;
+              _context67.next = 18;
               break;
             }
-            _context64.next = 18;
+            _context67.next = 18;
             return persist(tombstone(p));
           case 18:
-            _context64.next = 13;
+            _context67.next = 13;
             break;
           case 20:
-            _context64.next = 25;
+            _context67.next = 25;
             break;
           case 22:
-            _context64.prev = 22;
-            _context64.t0 = _context64["catch"](11);
-            _iterator21.e(_context64.t0);
+            _context67.prev = 22;
+            _context67.t0 = _context67["catch"](11);
+            _iterator23.e(_context67.t0);
           case 25:
-            _context64.prev = 25;
-            _iterator21.f();
-            return _context64.finish(25);
+            _context67.prev = 25;
+            _iterator23.f();
+            return _context67.finish(25);
           case 28:
-            _iterator22 = _createForOfIteratorHelper(extra.entries());
-            _context64.prev = 29;
-            _iterator22.s();
+            _iterator24 = _createForOfIteratorHelper(extra.entries());
+            _context67.prev = 29;
+            _iterator24.s();
           case 31:
-            if ((_step22 = _iterator22.n()).done) {
-              _context64.next = 41;
+            if ((_step24 = _iterator24.n()).done) {
+              _context67.next = 41;
               break;
             }
-            _step22$value = _slicedToArray(_step22.value, 2), i = _step22$value[0], _p = _step22$value[1];
-            if (!_p.id) {
-              _context64.next = 35;
+            _step24$value = _slicedToArray(_step24.value, 2), i = _step24$value[0], _p2 = _step24$value[1];
+            if (!_p2.id) {
+              _context67.next = 35;
               break;
             }
-            return _context64.abrupt("continue", 39);
+            return _context67.abrupt("continue", 39);
           case 35:
             id = uid();
-            _context64.next = 38;
+            _context67.next = 38;
             return persist({
               id: id,
               photoOf: r.id,
               at: Date.now() + i,
-              photo: _p.photo,
+              photo: _p2.photo,
               sync: {
                 dirty: true,
                 base: ''
               }
             });
           case 38:
-            _p.id = id;
+            _p2.id = id;
           case 39:
-            _context64.next = 31;
+            _context67.next = 31;
             break;
           case 41:
-            _context64.next = 46;
+            _context67.next = 46;
             break;
           case 43:
-            _context64.prev = 43;
-            _context64.t1 = _context64["catch"](29);
-            _iterator22.e(_context64.t1);
+            _context67.prev = 43;
+            _context67.t1 = _context67["catch"](29);
+            _iterator24.e(_context67.t1);
           case 46:
-            _context64.prev = 46;
-            _iterator22.f();
-            return _context64.finish(46);
+            _context67.prev = 46;
+            _iterator24.f();
+            return _context67.finish(46);
           case 49:
             syncNow();
             delete state.servings[r.id];
@@ -3630,9 +3902,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             location.replace('#/recette/' + r.id);
           case 54:
           case "end":
-            return _context64.stop();
+            return _context67.stop();
         }
-      }, _callee64, null, [[11, 22, 25, 28], [29, 43, 46, 49]]);
+      }, _callee67, null, [[11, 22, 25, 28], [29, 43, 46, 49]]);
     }));
     return _submitForm.apply(this, arguments);
   }
@@ -3645,33 +3917,33 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   function renderFridge() {
     var recipes = _toConsumableArray(state.recipes.values()),
       products = new Map();
-    var _iterator13 = _createForOfIteratorHelper(recipes),
-      _step13;
+    var _iterator15 = _createForOfIteratorHelper(recipes),
+      _step15;
     try {
-      for (_iterator13.s(); !(_step13 = _iterator13.n()).done;) {
-        var r = _step13.value;
-        var _iterator14 = _createForOfIteratorHelper(new Map(r.ingredients.map(productOf).filter(Boolean).map(function (p) {
+      for (_iterator15.s(); !(_step15 = _iterator15.n()).done;) {
+        var r = _step15.value;
+        var _iterator16 = _createForOfIteratorHelper(new Map(r.ingredients.map(productOf).filter(Boolean).map(function (p) {
             return [p.key, p];
           })).values()),
-          _step14;
+          _step16;
         try {
-          for (_iterator14.s(); !(_step14 = _iterator14.n()).done;) {
-            var p = _step14.value;
+          for (_iterator16.s(); !(_step16 = _iterator16.n()).done;) {
+            var p = _step16.value;
             var known = products.get(p.key);
             if (known) known.n++;else products.set(p.key, _objectSpread(_objectSpread({}, p), {}, {
               n: 1
             }));
           }
         } catch (err) {
-          _iterator14.e(err);
+          _iterator16.e(err);
         } finally {
-          _iterator14.f();
+          _iterator16.f();
         }
       }
     } catch (err) {
-      _iterator13.e(err);
+      _iterator15.e(err);
     } finally {
-      _iterator13.f();
+      _iterator15.f();
     }
     var query = normalize($('#product').value),
       LIMIT = 24;
@@ -3692,9 +3964,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       return m.length ? "Il manque ".concat(m.slice(0, 4).join(', ')).concat(m.length > 4 ? " et ".concat(m.length - 4, " de plus") : '') : 'Vous avez tout';
     };
     var found = cookable(recipes, _have).slice(0, 30);
-    $('#cookable').innerHTML = found.length ? "<h2 class=\"type\">Recettes possibles</h2><ul class=\"lines\">".concat(found.map(function (_ref22) {
-      var r = _ref22.recipe,
-        missing = _ref22.missing;
+    $('#cookable').innerHTML = found.length ? "<h2 class=\"type\">Recettes possibles</h2><ul class=\"lines\">".concat(found.map(function (_ref24) {
+      var r = _ref24.recipe,
+        missing = _ref24.missing;
       return "<li><a href=\"#/recette/".concat(esc(r.id), "\">\n      <span class=\"thumb\">").concat(photoHtml(r), "</span><span><strong>").concat(esc(r.title), "</strong><small>").concat(esc(lacks(missing)), "</small></span></a></li>");
     }).join(''), "</ul>") : '<div class="empty"><p>Les recettes apparaîtront ici, en commençant par celles où il manque le moins de choses.</p></div>';
   }
@@ -3703,7 +3975,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   var cookSize = 0;
   try {
     cookSize = Math.min(2, Math.max(0, +localStorage.getItem('cookSize') || 0));
-  } catch (_unused5) {}
+  } catch (_unused6) {}
   var cooking = null;
   function showCook(r, step) {
     var _$$open, _$, _$2;
@@ -3726,32 +3998,32 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _keepAwake.apply(this, arguments);
   }
   function _keepAwake() {
-    _keepAwake = _asyncToGenerator(_regeneratorRuntime().mark(function _callee65() {
-      return _regeneratorRuntime().wrap(function _callee65$(_context65) {
-        while (1) switch (_context65.prev = _context65.next) {
+    _keepAwake = _asyncToGenerator(_regeneratorRuntime().mark(function _callee68() {
+      return _regeneratorRuntime().wrap(function _callee68$(_context68) {
+        while (1) switch (_context68.prev = _context68.next) {
           case 0:
             if (!(!location.hash.startsWith('#/cuisiner/') || document.hidden || wakeLock && !wakeLock.released)) {
-              _context65.next = 2;
+              _context68.next = 2;
               break;
             }
-            return _context65.abrupt("return");
+            return _context68.abrupt("return");
           case 2:
-            _context65.prev = 2;
-            _context65.next = 5;
+            _context68.prev = 2;
+            _context68.next = 5;
             return navigator.wakeLock.request('screen');
           case 5:
-            wakeLock = _context65.sent;
+            wakeLock = _context68.sent;
             if (!location.hash.startsWith('#/cuisiner/')) releaseAwake();
-            _context65.next = 11;
+            _context68.next = 11;
             break;
           case 9:
-            _context65.prev = 9;
-            _context65.t0 = _context65["catch"](2);
+            _context68.prev = 9;
+            _context68.t0 = _context68["catch"](2);
           case 11:
           case "end":
-            return _context65.stop();
+            return _context68.stop();
         }
-      }, _callee65, null, [[2, 9]]);
+      }, _callee68, null, [[2, 9]]);
     }));
     return _keepAwake.apply(this, arguments);
   }
@@ -3779,21 +4051,21 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       })];
     })), [['Déjà pris', items.filter(function (i) {
       return i.done;
-    })]]).filter(function (_ref23) {
-      var _ref24 = _slicedToArray(_ref23, 2),
-        list = _ref24[1];
+    })]]).filter(function (_ref25) {
+      var _ref26 = _slicedToArray(_ref25, 2),
+        list = _ref26[1];
       return list.length;
     });
-    view.innerHTML = "<header class=\"bar\"><h1>Courses</h1></header>\n    ".concat(shared() ? "<div class=\"segment\" role=\"group\" aria-label=\"Liste affich\xE9e\">\n      <button data-act=\"listmode\" data-v=\"own\" aria-pressed=\"".concat(lists.mode === 'own', "\">Ma liste</button>\n      <button data-act=\"listmode\" data-v=\"shared\" aria-pressed=\"").concat(lists.mode === 'shared', "\">Liste familiale</button></div>\n      <p class=\"meta listnote\">").concat(lists.mode === 'shared' ? 'Visible et modifiable par toute la famille.' : 'Visible uniquement sur cet appareil.', "</p>") : '', "\n    <form id=\"add\" class=\"addline\"><input name=\"t\" placeholder=\"Ajouter un article\" aria-label=\"Article \xE0 ajouter\" autocomplete=\"off\" maxlength=\"200\" required><button class=\"btn primary\">Ajouter</button></form>\n    <div class=\"usual\">").concat(_usual.length ? '<button class="btn small" data-act="addusual">Ajouter mes habituels</button><button class="btn small" data-act="usual" aria-label="Modifier mes courses habituelles">Modifier</button>' : '<button class="btn small" data-act="usual">Préparer mes courses habituelles</button>', "</div>\n    ").concat(items.length ? "".concat(aisles.map(function (_ref25) {
-      var _ref26 = _slicedToArray(_ref25, 2),
-        name = _ref26[0],
-        list = _ref26[1];
+    view.innerHTML = "<header class=\"bar\"><h1>Courses</h1></header>\n    ".concat(shared() ? "<div class=\"segment\" role=\"group\" aria-label=\"Liste affich\xE9e\">\n      <button data-act=\"listmode\" data-v=\"own\" aria-pressed=\"".concat(lists.mode === 'own', "\">Ma liste</button>\n      <button data-act=\"listmode\" data-v=\"shared\" aria-pressed=\"").concat(lists.mode === 'shared', "\">Liste familiale</button></div>\n      <p class=\"meta listnote\">").concat(lists.mode === 'shared' ? 'Visible et modifiable par toute la famille.' : 'Visible uniquement sur cet appareil.', "</p>") : '', "\n    <form id=\"add\" class=\"addline\"><input name=\"t\" placeholder=\"Ajouter un article\" aria-label=\"Article \xE0 ajouter\" autocomplete=\"off\" maxlength=\"200\" required><button class=\"btn primary\">Ajouter</button></form>\n    <div class=\"usual\">").concat(_usual.length ? '<button class="btn small" data-act="addusual">Ajouter mes habituels</button><button class="btn small" data-act="usual" aria-label="Modifier mes courses habituelles">Modifier</button>' : '<button class="btn small" data-act="usual">Préparer mes courses habituelles</button>', "</div>\n    ").concat(items.length ? "".concat(aisles.map(function (_ref27) {
+      var _ref28 = _slicedToArray(_ref27, 2),
+        name = _ref28[0],
+        list = _ref28[1];
       return "<h2 class=\"aisle\">".concat(esc(name), "</h2><ul class=\"shop\">").concat(list.map(function (i) {
         return "\n      <li><label><input type=\"checkbox\" data-id=\"".concat(esc(i.id), "\"").concat(i.done ? ' checked' : '', "><span>").concat(esc(i.text), "</span></label></li>");
       }).join(''), "</ul>");
     }).join(''), "\n      <div class=\"actions\">").concat(done ? '<button class="btn" data-act="cleardone">Retirer les articles cochés</button>' : '', "\n      <button class=\"btn danger\" data-act=\"clearall\">Vider la liste</button></div>") : '<div class="empty"><h2>Rien à acheter</h2><p>Ajoutez un article ici, ou ouvrez une recette et touchez « Ajouter à la liste de courses ».</p></div>');
     $('#add').addEventListener('submit', function () {
-      var _ref27 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee20(e) {
+      var _ref29 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee20(e) {
         var text;
         return _regeneratorRuntime().wrap(function _callee20$(_context20) {
           while (1) switch (_context20.prev = _context20.next) {
@@ -3817,8 +4089,8 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           }
         }, _callee20);
       }));
-      return function (_x36) {
-        return _ref27.apply(this, arguments);
+      return function (_x39) {
+        return _ref29.apply(this, arguments);
       };
     }());
   }
@@ -3908,10 +4180,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       };
       return "<section class=\"day".concat(key === today ? ' today' : '', "\"><h2>").concat(dayName(d), "</h2>\n      ").concat(meals.some(function (i) {
         return !i.slot;
-      }) ? "<div class=\"slot\"><h3>Repas</h3>".concat(list(''), "</div>") : '', "\n      ").concat(Object.entries(SLOTS).map(function (_ref28) {
-        var _ref29 = _slicedToArray(_ref28, 2),
-          slot = _ref29[0],
-          label = _ref29[1];
+      }) ? "<div class=\"slot\"><h3>Repas</h3>".concat(list(''), "</div>") : '', "\n      ").concat(Object.entries(SLOTS).map(function (_ref30) {
+        var _ref31 = _slicedToArray(_ref30, 2),
+          slot = _ref31[0],
+          label = _ref31[1];
         return "<div class=\"slot\"><h3>".concat(label, "</h3>").concat(list(slot), "\n        <button class=\"round\" data-act=\"pick\" data-day=\"").concat(key, "\" data-slot=\"").concat(slot, "\" aria-label=\"Ajouter un repas, ").concat(whenName(key, slot), "\">").concat(icon('plus'), "</button></div>");
       }).join(''), "</section>");
     }).join(''), "</div>\n    <div class=\"actions\"><button class=\"btn wide\" data-act=\"sharemenu\" ").concat(menu.items.some(function (i) {
@@ -3925,15 +4197,15 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     showMenu();
     scrollTo(0, y);
   }
-  function addMeal(_x37, _x38, _x39, _x40, _x41) {
+  function addMeal(_x40, _x41, _x42, _x43, _x44) {
     return _addMeal.apply(this, arguments);
   }
   function _addMeal() {
-    _addMeal = _asyncToGenerator(_regeneratorRuntime().mark(function _callee66(day, slot, text, r, servings) {
-      return _regeneratorRuntime().wrap(function _callee66$(_context66) {
-        while (1) switch (_context66.prev = _context66.next) {
+    _addMeal = _asyncToGenerator(_regeneratorRuntime().mark(function _callee69(day, slot, text, r, servings) {
+      return _regeneratorRuntime().wrap(function _callee69$(_context69) {
+        while (1) switch (_context69.prev = _context69.next) {
           case 0:
-            _context66.next = 2;
+            _context69.next = 2;
             return saveMenu([].concat(_toConsumableArray(menu.items), [{
               id: uid(),
               day: day,
@@ -3945,9 +4217,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             }]));
           case 2:
           case "end":
-            return _context66.stop();
+            return _context69.stop();
         }
-      }, _callee66);
+      }, _callee69);
     }));
     return _addMeal.apply(this, arguments);
   }
@@ -3989,7 +4261,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     var last = 0;
     try {
       last = +localStorage.getItem('lastBackup') || 0;
-    } catch (_unused6) {}
+    } catch (_unused7) {}
     view.innerHTML = "<header class=\"bar\"><h1>R\xE9glages</h1></header>".concat(shared() ? "<section class=\"panel\"><h2>Partage familial</h2>\n    <p id=\"syncStatus\"></p>\n    <button class=\"btn wide\" data-act=\"sync\">Mettre \xE0 jour maintenant</button>\n    <button class=\"btn danger wide\" data-act=\"signout\">D\xE9connecter cet appareil</button></section>\n    <section class=\"panel\" id=\"lockPanel\" hidden><h2>Verrouillage</h2>\n    <p>".concat(lockId ? "L'application demande ".concat(bioName(), " \xE0 l'ouverture, et apr\xE8s 5 minutes en arri\xE8re-plan.") : "Demander ".concat(bioName(), " pour ouvrir l'application sur cet appareil. Le mot de passe familial reste utilisable en secours."), "</p>\n    <button class=\"btn wide\" data-act=\"togglelock\">").concat(lockId ? 'Désactiver le verrouillage' : 'Activer le verrouillage', "</button></section>") : '', "\n    <section class=\"panel\"><h2>Corbeille</h2>\n    <p>Une recette supprim\xE9e peut \xEAtre restaur\xE9e pendant ").concat(TRASH_DAYS, " jours.</p>\n    <a class=\"btn wide\" href=\"#/corbeille\">Ouvrir la corbeille").concat(trashed().length ? " (".concat(trashed().length, ")") : '', "</a></section>\n    <section class=\"panel\"><h2>Sauvegarde</h2>\n    <p>").concat(shared() ? "Les recettes sont partagées en ligne et copiées sur chaque appareil. Un export de temps en temps reste une bonne précaution." : "Vos recettes sont enregistrées uniquement sur cet appareil. Supprimer l'application les efface : gardez une copie dans Fichiers ou iCloud Drive.", "</p>\n    <p class=\"meta\">").concat(n, " recette").concat(n > 1 ? 's' : '', ". ").concat(last ? "Dernier export le ".concat(new Date(last).toLocaleDateString('fr-FR', {
       dateStyle: 'long'
     }), ".") : 'Aucun export pour le moment.', "</p>\n    <button class=\"btn primary wide\" data-act=\"export\" ").concat(n ? '' : 'disabled', ">Exporter mes recettes</button>\n    <label class=\"btn wide\">Importer un fichier<input id=\"import\" type=\"file\" accept=\".json,application/json\"></label>\n    <p class=\"meta\">L'import ajoute les recettes du fichier. Si une recette existe d\xE9j\xE0, la version la plus r\xE9cente est gard\xE9e.</p></section>");
@@ -4006,83 +4278,83 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _exportAll.apply(this, arguments);
   }
   function _exportAll() {
-    _exportAll = _asyncToGenerator(_regeneratorRuntime().mark(function _callee67() {
+    _exportAll = _asyncToGenerator(_regeneratorRuntime().mark(function _callee70() {
       var _navigator$canShare3, _navigator3;
-      var recipes, _iterator23, _step23, r, photos, _iterator24, _step24, p, data, d, two, name, file, shared;
-      return _regeneratorRuntime().wrap(function _callee67$(_context67) {
-        while (1) switch (_context67.prev = _context67.next) {
+      var recipes, _iterator25, _step25, r, photos, _iterator26, _step26, p, data, d, two, name, file, shared;
+      return _regeneratorRuntime().wrap(function _callee70$(_context70) {
+        while (1) switch (_context70.prev = _context70.next) {
           case 0:
             if (canSave) {
-              _context67.next = 2;
+              _context70.next = 2;
               break;
             }
-            return _context67.abrupt("return", toast("Cet appareil est trop ancien pour l'export. Faites-le depuis un appareil plus récent."));
+            return _context70.abrupt("return", toast("Cet appareil est trop ancien pour l'export. Faites-le depuis un appareil plus récent."));
           case 2:
             recipes = [];
-            _iterator23 = _createForOfIteratorHelper(state.recipes.values());
-            _context67.prev = 4;
-            _iterator23.s();
+            _iterator25 = _createForOfIteratorHelper(state.recipes.values());
+            _context70.prev = 4;
+            _iterator25.s();
           case 6:
-            if ((_step23 = _iterator23.n()).done) {
-              _context67.next = 35;
+            if ((_step25 = _iterator25.n()).done) {
+              _context70.next = 35;
               break;
             }
-            r = _step23.value;
+            r = _step25.value;
             photos = [];
-            _iterator24 = _createForOfIteratorHelper(photosOf(r.id));
-            _context67.prev = 10;
-            _iterator24.s();
+            _iterator26 = _createForOfIteratorHelper(photosOf(r.id));
+            _context70.prev = 10;
+            _iterator26.s();
           case 12:
-            if ((_step24 = _iterator24.n()).done) {
-              _context67.next = 24;
+            if ((_step26 = _iterator26.n()).done) {
+              _context70.next = 24;
               break;
             }
-            p = _step24.value;
-            _context67.t0 = photos;
-            _context67.t1 = p.id;
-            _context67.t2 = p.at;
-            _context67.next = 19;
+            p = _step26.value;
+            _context70.t0 = photos;
+            _context70.t1 = p.id;
+            _context70.t2 = p.at;
+            _context70.next = 19;
             return loadPhoto(p);
           case 19:
-            _context67.t3 = _context67.sent;
-            _context67.t4 = {
-              id: _context67.t1,
-              at: _context67.t2,
-              photo: _context67.t3
+            _context70.t3 = _context70.sent;
+            _context70.t4 = {
+              id: _context70.t1,
+              at: _context70.t2,
+              photo: _context70.t3
             };
-            _context67.t0.push.call(_context67.t0, _context67.t4);
+            _context70.t0.push.call(_context70.t0, _context70.t4);
           case 22:
-            _context67.next = 12;
+            _context70.next = 12;
             break;
           case 24:
-            _context67.next = 29;
+            _context70.next = 29;
             break;
           case 26:
-            _context67.prev = 26;
-            _context67.t5 = _context67["catch"](10);
-            _iterator24.e(_context67.t5);
+            _context70.prev = 26;
+            _context70.t5 = _context70["catch"](10);
+            _iterator26.e(_context70.t5);
           case 29:
-            _context67.prev = 29;
-            _iterator24.f();
-            return _context67.finish(29);
+            _context70.prev = 29;
+            _iterator26.f();
+            return _context70.finish(29);
           case 32:
             recipes.push(_objectSpread(_objectSpread({}, cleanRecipe(r, uid)), photos.length && {
               photos: photos
             }));
           case 33:
-            _context67.next = 6;
+            _context70.next = 6;
             break;
           case 35:
-            _context67.next = 40;
+            _context70.next = 40;
             break;
           case 37:
-            _context67.prev = 37;
-            _context67.t6 = _context67["catch"](4);
-            _iterator23.e(_context67.t6);
+            _context70.prev = 37;
+            _context70.t6 = _context70["catch"](4);
+            _iterator25.e(_context70.t6);
           case 40:
-            _context67.prev = 40;
-            _iterator23.f();
-            return _context67.finish(40);
+            _context70.prev = 40;
+            _iterator25.f();
+            return _context70.finish(40);
           case 43:
             data = JSON.stringify({
               app: 'recettes',
@@ -4100,98 +4372,98 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             if (!(isIOS && (_navigator$canShare3 = (_navigator3 = navigator).canShare) !== null && _navigator$canShare3 !== void 0 && _navigator$canShare3.call(_navigator3, {
               files: [file]
             }))) {
-              _context67.next = 59;
+              _context70.next = 59;
               break;
             }
-            _context67.prev = 49;
-            _context67.next = 52;
+            _context70.prev = 49;
+            _context70.next = 52;
             return navigator.share({
               files: [file]
             });
           case 52:
             shared = true;
-            _context67.next = 59;
+            _context70.next = 59;
             break;
           case 55:
-            _context67.prev = 55;
-            _context67.t7 = _context67["catch"](49);
-            if (!(_context67.t7.name === 'AbortError')) {
-              _context67.next = 59;
+            _context70.prev = 55;
+            _context70.t7 = _context70["catch"](49);
+            if (!(_context70.t7.name === 'AbortError')) {
+              _context70.next = 59;
               break;
             }
-            return _context67.abrupt("return");
+            return _context70.abrupt("return");
           case 59:
             if (!shared) {
               download(file);
             }
             try {
               localStorage.setItem('lastBackup', Date.now());
-            } catch (_unused13) {}
+            } catch (_unused16) {}
             if (location.hash === '#/reglages') showSettings();
           case 62:
           case "end":
-            return _context67.stop();
+            return _context70.stop();
         }
-      }, _callee67, null, [[4, 37, 40, 43], [10, 26, 29, 32], [49, 55]]);
+      }, _callee70, null, [[4, 37, 40, 43], [10, 26, 29, 32], [49, 55]]);
     }));
     return _exportAll.apply(this, arguments);
   }
-  function importFile(_x42) {
+  function importFile(_x45) {
     return _importFile.apply(this, arguments);
   }
   function _importFile() {
-    _importFile = _asyncToGenerator(_regeneratorRuntime().mark(function _callee68(e) {
-      var file, list, data, fresh, extras, invalid, _iterator25, _step25, raw, r, current, _iterator26, _step26, _state$records$get, _r, _iterator28, _step28, _r2, _iterator29, _step29, _step29$value, id, photos, _iterator30, _step30, p, there, n;
-      return _regeneratorRuntime().wrap(function _callee68$(_context68) {
-        while (1) switch (_context68.prev = _context68.next) {
+    _importFile = _asyncToGenerator(_regeneratorRuntime().mark(function _callee71(e) {
+      var file, list, data, fresh, extras, invalid, _iterator27, _step27, raw, r, current, _iterator28, _step28, _state$records$get, _r, _iterator30, _step30, _r2, _iterator31, _step31, _step31$value, id, photos, _iterator32, _step32, p, there, n;
+      return _regeneratorRuntime().wrap(function _callee71$(_context71) {
+        while (1) switch (_context71.prev = _context71.next) {
           case 0:
             file = e.target.files[0];
             e.target.value = '';
             if (file) {
-              _context68.next = 4;
+              _context71.next = 4;
               break;
             }
-            return _context68.abrupt("return");
+            return _context71.abrupt("return");
           case 4:
-            _context68.prev = 4;
-            _context68.t0 = JSON;
-            _context68.next = 8;
+            _context71.prev = 4;
+            _context71.t0 = JSON;
+            _context71.next = 8;
             return file.text();
           case 8:
-            _context68.t1 = _context68.sent;
-            data = _context68.t0.parse.call(_context68.t0, _context68.t1);
+            _context71.t1 = _context71.sent;
+            data = _context71.t0.parse.call(_context71.t0, _context71.t1);
             list = Array.isArray(data) ? data : data.recipes;
             if (Array.isArray(list)) {
-              _context68.next = 13;
+              _context71.next = 13;
               break;
             }
             throw new Error('format');
           case 13:
-            _context68.next = 18;
+            _context71.next = 18;
             break;
           case 15:
-            _context68.prev = 15;
-            _context68.t2 = _context68["catch"](4);
-            return _context68.abrupt("return", toast("Ce fichier n'est pas une sauvegarde de recettes."));
+            _context71.prev = 15;
+            _context71.t2 = _context71["catch"](4);
+            return _context71.abrupt("return", toast("Ce fichier n'est pas une sauvegarde de recettes."));
           case 18:
             fresh = new Map(), extras = new Map();
             invalid = 0;
-            _iterator25 = _createForOfIteratorHelper(list);
-            _context68.prev = 21;
-            _iterator25.s();
+            _iterator27 = _createForOfIteratorHelper(list);
+            _context71.prev = 21;
+            _iterator27.s();
           case 23:
-            if ((_step25 = _iterator25.n()).done) {
-              _context68.next = 33;
+            if ((_step27 = _iterator27.n()).done) {
+              _context71.next = 33;
               break;
             }
-            raw = _step25.value;
+            raw = _step27.value;
             r = cleanRecipe(raw, uid);
             if (r) {
-              _context68.next = 29;
+              _context71.next = 29;
               break;
             }
             invalid++;
-            return _context68.abrupt("continue", 31);
+            return _context71.abrupt("continue", 31);
           case 29:
             current = fresh.get(r.id) || state.recipes.get(r.id);
             if (!current || r.updatedAt > current.updatedAt) {
@@ -4199,118 +4471,118 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               extras.set(r.id, Array.isArray(raw.photos) ? raw.photos : []);
             }
           case 31:
-            _context68.next = 23;
+            _context71.next = 23;
             break;
           case 33:
-            _context68.next = 38;
+            _context71.next = 38;
             break;
           case 35:
-            _context68.prev = 35;
-            _context68.t3 = _context68["catch"](21);
-            _iterator25.e(_context68.t3);
+            _context71.prev = 35;
+            _context71.t3 = _context71["catch"](21);
+            _iterator27.e(_context71.t3);
           case 38:
-            _context68.prev = 38;
-            _iterator25.f();
-            return _context68.finish(38);
+            _context71.prev = 38;
+            _iterator27.f();
+            return _context71.finish(38);
           case 41:
-            _iterator26 = _createForOfIteratorHelper(fresh.values());
-            _context68.prev = 42;
-            _iterator26.s();
+            _iterator28 = _createForOfIteratorHelper(fresh.values());
+            _context71.prev = 42;
+            _iterator28.s();
           case 44:
-            if ((_step26 = _iterator26.n()).done) {
-              _context68.next = 53;
+            if ((_step28 = _iterator28.n()).done) {
+              _context71.next = 53;
               break;
             }
-            _r = _step26.value;
+            _r = _step28.value;
             if (!(_r.photo.length > PHOTO_MAX)) {
-              _context68.next = 50;
+              _context71.next = 50;
               break;
             }
-            _context68.next = 49;
+            _context71.next = 49;
             return encodePhoto(_r.photo).catch(function () {
               return '';
             });
           case 49:
-            _r.photo = _context68.sent;
+            _r.photo = _context71.sent;
           case 50:
             _r.sync = {
               dirty: true,
               base: ((_state$records$get = state.records.get(_r.id)) === null || _state$records$get === void 0 ? void 0 : _state$records$get.sync.base) || ''
             };
           case 51:
-            _context68.next = 44;
+            _context71.next = 44;
             break;
           case 53:
-            _context68.next = 58;
+            _context71.next = 58;
             break;
           case 55:
-            _context68.prev = 55;
-            _context68.t4 = _context68["catch"](42);
-            _iterator26.e(_context68.t4);
+            _context71.prev = 55;
+            _context71.t4 = _context71["catch"](42);
+            _iterator28.e(_context71.t4);
           case 58:
-            _context68.prev = 58;
-            _iterator26.f();
-            return _context68.finish(58);
+            _context71.prev = 58;
+            _iterator28.f();
+            return _context71.finish(58);
           case 61:
-            _context68.next = 63;
+            _context71.next = 63;
             return tx('recipes', 'readwrite', function (s) {
-              var _iterator27 = _createForOfIteratorHelper(fresh.values()),
-                _step27;
+              var _iterator29 = _createForOfIteratorHelper(fresh.values()),
+                _step29;
               try {
-                for (_iterator27.s(); !(_step27 = _iterator27.n()).done;) {
-                  var r = _step27.value;
+                for (_iterator29.s(); !(_step29 = _iterator29.n()).done;) {
+                  var r = _step29.value;
                   s.put(r);
                 }
               } catch (err) {
-                _iterator27.e(err);
+                _iterator29.e(err);
               } finally {
-                _iterator27.f();
+                _iterator29.f();
               }
             });
           case 63:
-            _iterator28 = _createForOfIteratorHelper(fresh.values());
+            _iterator30 = _createForOfIteratorHelper(fresh.values());
             try {
-              for (_iterator28.s(); !(_step28 = _iterator28.n()).done;) {
-                _r2 = _step28.value;
+              for (_iterator30.s(); !(_step30 = _iterator30.n()).done;) {
+                _r2 = _step30.value;
                 remember(_r2);
               }
             } catch (err) {
-              _iterator28.e(err);
+              _iterator30.e(err);
             } finally {
-              _iterator28.f();
+              _iterator30.f();
             }
-            _iterator29 = _createForOfIteratorHelper(extras);
-            _context68.prev = 66;
-            _iterator29.s();
+            _iterator31 = _createForOfIteratorHelper(extras);
+            _context71.prev = 66;
+            _iterator31.s();
           case 68:
-            if ((_step29 = _iterator29.n()).done) {
-              _context68.next = 94;
+            if ((_step31 = _iterator31.n()).done) {
+              _context71.next = 94;
               break;
             }
-            _step29$value = _slicedToArray(_step29.value, 2), id = _step29$value[0], photos = _step29$value[1];
-            _iterator30 = _createForOfIteratorHelper(photos);
-            _context68.prev = 71;
-            _iterator30.s();
+            _step31$value = _slicedToArray(_step31.value, 2), id = _step31$value[0], photos = _step31$value[1];
+            _iterator32 = _createForOfIteratorHelper(photos);
+            _context71.prev = 71;
+            _iterator32.s();
           case 73:
-            if ((_step30 = _iterator30.n()).done) {
-              _context68.next = 84;
+            if ((_step32 = _iterator32.n()).done) {
+              _context71.next = 84;
               break;
             }
-            p = _step30.value;
+            p = _step32.value;
             if (!(!isPhoto(p === null || p === void 0 ? void 0 : p.photo) || p.photo.length > PHOTO_MAX || !/^[\w-]{1,64}$/.test(p.id) || photosOf(id).length >= EXTRA_MAX)) {
-              _context68.next = 77;
+              _context71.next = 77;
               break;
             }
-            return _context68.abrupt("continue", 82);
+            return _context71.abrupt("continue", 82);
           case 77:
             there = state.records.get(p.id);
             if (!(there && !(there.deleted && !there.title))) {
-              _context68.next = 80;
+              _context71.next = 80;
               break;
             }
-            return _context68.abrupt("continue", 82);
+            return _context71.abrupt("continue", 82);
           case 80:
-            _context68.next = 82;
+            _context71.next = 82;
             return persist({
               id: p.id,
               photoOf: id,
@@ -4322,33 +4594,33 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               }
             });
           case 82:
-            _context68.next = 73;
+            _context71.next = 73;
             break;
           case 84:
-            _context68.next = 89;
+            _context71.next = 89;
             break;
           case 86:
-            _context68.prev = 86;
-            _context68.t5 = _context68["catch"](71);
-            _iterator30.e(_context68.t5);
+            _context71.prev = 86;
+            _context71.t5 = _context71["catch"](71);
+            _iterator32.e(_context71.t5);
           case 89:
-            _context68.prev = 89;
-            _iterator30.f();
-            return _context68.finish(89);
+            _context71.prev = 89;
+            _iterator32.f();
+            return _context71.finish(89);
           case 92:
-            _context68.next = 68;
+            _context71.next = 68;
             break;
           case 94:
-            _context68.next = 99;
+            _context71.next = 99;
             break;
           case 96:
-            _context68.prev = 96;
-            _context68.t6 = _context68["catch"](66);
-            _iterator29.e(_context68.t6);
+            _context71.prev = 96;
+            _context71.t6 = _context71["catch"](66);
+            _iterator31.e(_context71.t6);
           case 99:
-            _context68.prev = 99;
-            _iterator29.f();
-            return _context68.finish(99);
+            _context71.prev = 99;
+            _iterator31.f();
+            return _context71.finish(99);
           case 102:
             syncNow();
             n = fresh.size;
@@ -4356,9 +4628,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             if (location.hash === '#/reglages') showSettings();
           case 106:
           case "end":
-            return _context68.stop();
+            return _context71.stop();
         }
-      }, _callee68, null, [[4, 15], [21, 35, 38, 41], [42, 55, 58, 61], [66, 96, 99, 102], [71, 86, 89, 92]]);
+      }, _callee71, null, [[4, 15], [21, 35, 38, 41], [42, 55, 58, 61], [66, 96, 99, 102], [71, 86, 89, 92]]);
     }));
     return _importFile.apply(this, arguments);
   }
@@ -4386,18 +4658,18 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       id = _hash$split2[2];
     var r = state.recipes.get(id);
     document.body.dataset.page = page || 'liste';
-    var _iterator15 = _createForOfIteratorHelper(document.querySelectorAll('#tabs a')),
-      _step15;
+    var _iterator17 = _createForOfIteratorHelper(document.querySelectorAll('#tabs a')),
+      _step17;
     try {
-      for (_iterator15.s(); !(_step15 = _iterator15.n()).done;) {
-        var a = _step15.value;
+      for (_iterator17.s(); !(_step17 = _iterator17.n()).done;) {
+        var a = _step17.value;
         var tab = page === 'corbeille' ? 'reglages' : ['menu', 'courses', 'reglages'].includes(page) ? page : 'recettes';
         if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page');else a.removeAttribute('aria-current');
       }
     } catch (err) {
-      _iterator15.e(err);
+      _iterator17.e(err);
     } finally {
-      _iterator15.f();
+      _iterator17.f();
     }
     if (page !== 'cuisiner') releaseAwake();
     if (page) scrollTo(0, 0);
@@ -4574,20 +4846,20 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     },
     duplicate: function duplicate() {
       return _asyncToGenerator(_regeneratorRuntime().mark(function _callee25() {
-        var r, extra, _iterator16, _step16, p;
+        var r, extra, _iterator18, _step18, p;
         return _regeneratorRuntime().wrap(function _callee25$(_context25) {
           while (1) switch (_context25.prev = _context25.next) {
             case 0:
               r = currentRecipe(), extra = [];
-              _iterator16 = _createForOfIteratorHelper(photosOf(r.id));
+              _iterator18 = _createForOfIteratorHelper(photosOf(r.id));
               _context25.prev = 2;
-              _iterator16.s();
+              _iterator18.s();
             case 4:
-              if ((_step16 = _iterator16.n()).done) {
+              if ((_step18 = _iterator18.n()).done) {
                 _context25.next = 14;
                 break;
               }
-              p = _step16.value;
+              p = _step18.value;
               _context25.t0 = extra;
               _context25.next = 9;
               return loadPhoto(p);
@@ -4606,10 +4878,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             case 16:
               _context25.prev = 16;
               _context25.t3 = _context25["catch"](2);
-              _iterator16.e(_context25.t3);
+              _iterator18.e(_context25.t3);
             case 19:
               _context25.prev = 19;
-              _iterator16.f();
+              _iterator18.f();
               return _context25.finish(19);
             case 22:
               draft = _objectSpread(_objectSpread({}, r), {}, {
@@ -4835,7 +5107,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       cookSize = (cookSize + 1) % 3;
       try {
         localStorage.setItem('cookSize', cookSize);
-      } catch (_unused8) {}
+      } catch (_unused9) {}
       showCook(cooking, cookStep);
       $('[data-act=cooksize]').focus({
         preventScroll: true
@@ -5051,10 +5323,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       }, function (_, i) {
         return addDays(new Date(), i);
       }).map(function (d, i) {
-        return "<div class=\"planline\"><span>".concat(i ? dayName(d) : "Aujourd'hui", "</span>").concat(Object.entries(SLOTS).map(function (_ref30) {
-          var _ref31 = _slicedToArray(_ref30, 2),
-            slot = _ref31[0],
-            label = _ref31[1];
+        return "<div class=\"planline\"><span>".concat(i ? dayName(d) : "Aujourd'hui", "</span>").concat(Object.entries(SLOTS).map(function (_ref32) {
+          var _ref33 = _slicedToArray(_ref32, 2),
+            slot = _ref33[0],
+            label = _ref33[1];
           return "<button class=\"btn small\" data-act=\"planday\" data-day=\"".concat(dayKey(d), "\" data-slot=\"").concat(slot, "\" aria-label=\"").concat(whenName(dayKey(d), slot), "\">").concat(label, "</button>");
         }).join(''), "</div>");
       }).join(''), "</div>\n      <button class=\"btn wide\" data-act=\"closesheet\">Annuler</button>"));
@@ -5126,42 +5398,91 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       }))();
     },
     paste: function paste() {
-      openSheet("<h2 id=\"sheetTitle\">Coller une recette</h2>\n      <p class=\"meta\">Copiez le texte d'une recette sur un site ou dans un message, puis collez-le ici. Vous pourrez tout corriger avant d'enregistrer.</p>\n      <textarea id=\"pasteText\" rows=\"9\" aria-label=\"Texte de la recette\"></textarea>\n      <button class=\"btn primary wide\" data-act=\"fill\">Remplir la recette</button>\n      <button class=\"btn wide\" data-act=\"closesheet\">Annuler</button>");
+      openSheet("<h2 id=\"sheetTitle\">Importer une recette</h2>\n      <p class=\"meta\">Collez le lien d'une recette (Marmiton, 750g, CuisineAZ\u2026) ou son texte complet. Vous pourrez tout corriger avant d'enregistrer.</p>\n      <textarea id=\"pasteText\" rows=\"6\" aria-label=\"Lien ou texte de la recette\" placeholder=\"https://www.marmiton.org/recettes/\u2026\"></textarea>\n      <p class=\"error\" role=\"alert\"></p>\n      <button class=\"btn primary wide\" data-act=\"fill\">Remplir la recette</button>\n      <button class=\"btn wide\" data-act=\"closesheet\">Annuler</button>\n      <p class=\"meta\">Un lien est transmis au service r.jina.ai, qui lit la page pour l'application.</p>");
       $('#pasteText').focus();
     },
-    fill: function fill() {
-      var p = parseRecipeText($('#pasteText').value),
-        f = $('#form').elements;
-      if (!p.title && !p.ingredients.length && !p.steps.length) return toast("Collez d'abord le texte d'une recette.");
-      if ((f.title.value || f.ingredients.value || f.steps.value) && !confirm('Remplacer ce qui est déjà écrit ?')) return;
-      closeSheet();
-      for (var _i5 = 0, _Object$entries2 = Object.entries({
-          title: p.title,
-          servings: p.servings || 4,
-          prep: p.prep || '',
-          cook: p.cook || '',
-          ingredients: p.ingredients.join('\n'),
-          steps: p.steps.join('\n'),
-          notes: p.notes,
-          source: p.source
-        }); _i5 < _Object$entries2.length; _i5++) {
-        var _Object$entries2$_i = _slicedToArray(_Object$entries2[_i5], 2),
-          name = _Object$entries2$_i[0],
-          value = _Object$entries2$_i[1];
-        f[name].value = value;
-      }
-      formDirty = true;
-      toast(p.ingredients.length && p.steps.length ? 'Vérifiez la recette, puis choisissez son type.' : 'Le texte a été mal reconnu. Vérifiez bien les ingrédients et les étapes.');
+    fill: function fill(el) {
+      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee42() {
+        var box, form, f, link, error, _p, p;
+        return _regeneratorRuntime().wrap(function _callee42$(_context42) {
+          while (1) switch (_context42.prev = _context42.next) {
+            case 0:
+              box = $('#pasteText'), form = $('#form'), f = form.elements, link = linkIn(box.value);
+              if (!link) {
+                _context42.next = 28;
+                break;
+              }
+              error = $('#sheet .error');
+              error.textContent = '';
+              el.disabled = true;
+              el.textContent = 'Lecture de la page…';
+              _context42.prev = 6;
+              _context42.next = 9;
+              return readLink(link);
+            case 9:
+              _p = _context42.sent;
+              if (!($('#pasteText') !== box || $('#form') !== form)) {
+                _context42.next = 12;
+                break;
+              }
+              return _context42.abrupt("return");
+            case 12:
+              if (!(formFilled(f) && !confirm('Remplacer ce qui est déjà écrit ?'))) {
+                _context42.next = 14;
+                break;
+              }
+              return _context42.abrupt("return");
+            case 14:
+              closeSheet();
+              fillForm(f, _p);
+              importPhoto(form, _p.image);
+              toast(!_p.steps.length ? "Le site ne donne pas les étapes : ajoutez-les avant d'enregistrer." : _p.category ? "Vérifiez la recette, puis enregistrez-la." : 'Vérifiez la recette, puis choisissez son type.');
+              _context42.next = 23;
+              break;
+            case 20:
+              _context42.prev = 20;
+              _context42.t0 = _context42["catch"](6);
+              error.textContent = _context42.t0.message;
+            case 23:
+              _context42.prev = 23;
+              el.disabled = false;
+              el.textContent = 'Remplir la recette';
+              return _context42.finish(23);
+            case 27:
+              return _context42.abrupt("return");
+            case 28:
+              p = parseRecipeText(box.value);
+              if (!(!p.title && !p.ingredients.length && !p.steps.length)) {
+                _context42.next = 31;
+                break;
+              }
+              return _context42.abrupt("return", toast("Collez d'abord un lien ou le texte d'une recette."));
+            case 31:
+              if (!(formFilled(f) && !confirm('Remplacer ce qui est déjà écrit ?'))) {
+                _context42.next = 33;
+                break;
+              }
+              return _context42.abrupt("return");
+            case 33:
+              closeSheet();
+              fillForm(f, p);
+              toast(p.ingredients.length && p.steps.length ? 'Vérifiez la recette, puis choisissez son type.' : 'Le texte a été mal reconnu. Vérifiez bien les ingrédients et les étapes.');
+            case 36:
+            case "end":
+              return _context42.stop();
+          }
+        }, _callee42, null, [[6, 20, 23, 27]]);
+      }))();
     },
     export: exportAll,
     sync: syncNow,
     listmode: function listmode(el) {
-      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee42() {
-        return _regeneratorRuntime().wrap(function _callee42$(_context42) {
-          while (1) switch (_context42.prev = _context42.next) {
+      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee43() {
+        return _regeneratorRuntime().wrap(function _callee43$(_context43) {
+          while (1) switch (_context43.prev = _context43.next) {
             case 0:
               lists.mode = el.dataset.v;
-              _context42.next = 3;
+              _context43.next = 3;
               return kv.set('listMode', lists.mode);
             case 3:
               updateBadge();
@@ -5169,102 +5490,102 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               syncNow();
             case 6:
             case "end":
-              return _context42.stop();
+              return _context43.stop();
           }
-        }, _callee42);
+        }, _callee43);
       }))();
     },
     unlock: function unlock() {
-      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee43() {
+      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee44() {
         var error;
-        return _regeneratorRuntime().wrap(function _callee43$(_context43) {
-          while (1) switch (_context43.prev = _context43.next) {
+        return _regeneratorRuntime().wrap(function _callee44$(_context44) {
+          while (1) switch (_context44.prev = _context44.next) {
             case 0:
-              _context43.prev = 0;
-              _context43.next = 3;
+              _context44.prev = 0;
+              _context44.next = 3;
               return checkBiometrics(lockId);
             case 3:
-              if (!_context43.sent) {
-                _context43.next = 5;
+              if (!_context44.sent) {
+                _context44.next = 5;
                 break;
               }
-              return _context43.abrupt("return", setLocked(false));
+              return _context44.abrupt("return", setLocked(false));
             case 5:
-              _context43.next = 10;
+              _context44.next = 10;
               break;
             case 7:
-              _context43.prev = 7;
-              _context43.t0 = _context43["catch"](0);
-              console.warn(_context43.t0);
+              _context44.prev = 7;
+              _context44.t0 = _context44["catch"](0);
+              console.warn(_context44.t0);
             case 10:
               error = $('#lock .error');
               if (error) error.textContent = "La vérification n'a pas abouti. Réessayez, ou utilisez le mot de passe familial.";
             case 12:
             case "end":
-              return _context43.stop();
+              return _context44.stop();
           }
-        }, _callee43, null, [[0, 7]]);
+        }, _callee44, null, [[0, 7]]);
       }))();
     },
     togglelock: function togglelock() {
-      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee44() {
-        return _regeneratorRuntime().wrap(function _callee44$(_context44) {
-          while (1) switch (_context44.prev = _context44.next) {
+      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee45() {
+        return _regeneratorRuntime().wrap(function _callee45$(_context45) {
+          while (1) switch (_context45.prev = _context45.next) {
             case 0:
               if (!lockId) {
-                _context44.next = 4;
+                _context45.next = 4;
                 break;
               }
               lockId = null;
-              _context44.next = 14;
+              _context45.next = 14;
               break;
             case 4:
-              _context44.prev = 4;
-              _context44.next = 7;
+              _context45.prev = 4;
+              _context45.next = 7;
               return createBiometricKey();
             case 7:
-              lockId = _context44.sent;
-              _context44.next = 14;
+              lockId = _context45.sent;
+              _context45.next = 14;
               break;
             case 10:
-              _context44.prev = 10;
-              _context44.t0 = _context44["catch"](4);
-              console.warn(_context44.t0);
-              return _context44.abrupt("return", toast("Le verrouillage n'a pas été activé."));
+              _context45.prev = 10;
+              _context45.t0 = _context45["catch"](4);
+              console.warn(_context45.t0);
+              return _context45.abrupt("return", toast("Le verrouillage n'a pas été activé."));
             case 14:
-              _context44.next = 16;
+              _context45.next = 16;
               return kv.set('lock', lockId);
             case 16:
               if (location.hash === '#/reglages') showSettings();
             case 17:
             case "end":
-              return _context44.stop();
+              return _context45.stop();
           }
-        }, _callee44, null, [[4, 10]]);
+        }, _callee45, null, [[4, 10]]);
       }))();
     },
     signout: function signout() {
-      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee45() {
+      return _asyncToGenerator(_regeneratorRuntime().mark(function _callee46() {
         var n;
-        return _regeneratorRuntime().wrap(function _callee45$(_context45) {
-          while (1) switch (_context45.prev = _context45.next) {
+        return _regeneratorRuntime().wrap(function _callee46$(_context46) {
+          while (1) switch (_context46.prev = _context46.next) {
             case 0:
               n = sync.pending();
               if (confirm("".concat(n ? "Attention : ".concat(n, " changement").concat(n > 1 ? 's' : '', " pas encore envoy\xE9").concat(n > 1 ? 's' : '', " ").concat(n > 1 ? 'seront perdus' : 'sera perdu', ". ") : '', "Retirer les recettes de cet appareil ? Elles restent disponibles pour la famille."))) {
-                _context45.next = 3;
+                _context46.next = 3;
                 break;
               }
-              return _context45.abrupt("return");
+              return _context46.abrupt("return");
             case 3:
-              _context45.next = 5;
+              _context46.next = 5;
               return sync.signOut();
             case 5:
-              _context45.next = 7;
+              _context46.next = 7;
               return tx('recipes', 'readwrite', function (s) {
                 return s.clear();
               });
             case 7:
-              _context45.next = 9;
+              _context46.next = 9;
               return kv.delete(IDBKeyRange.bound('photo:', "photo:\uFFFF"));
             case 9:
               state.records.clear();
@@ -5280,17 +5601,17 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
                 baseItems: [],
                 base: ''
               });
-              _context45.next = 16;
+              _context46.next = 16;
               return kv.set('menu', menu);
             case 16:
               lockId = null;
-              _context45.next = 19;
+              _context46.next = 19;
               return kv.set('listMode', 'own');
             case 19:
-              _context45.next = 21;
+              _context46.next = 21;
               return kv.set('sharedList', lists.shared);
             case 21:
-              _context45.next = 23;
+              _context46.next = 23;
               return kv.set('lock', null);
             case 23:
               updateBadge();
@@ -5298,9 +5619,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               route();
             case 26:
             case "end":
-              return _context45.stop();
+              return _context46.stop();
           }
-        }, _callee45);
+        }, _callee46);
       }))();
     }
   };
@@ -5318,17 +5639,17 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     if (el) actions[el.dataset.act](el);
   });
   view.addEventListener('change', function () {
-    var _ref32 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee46(e) {
-      return _regeneratorRuntime().wrap(function _callee46$(_context46) {
-        while (1) switch (_context46.prev = _context46.next) {
+    var _ref34 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee47(e) {
+      return _regeneratorRuntime().wrap(function _callee47$(_context47) {
+        while (1) switch (_context47.prev = _context47.next) {
           case 0:
             if (e.target.matches('.shop input')) {
-              _context46.next = 2;
+              _context47.next = 2;
               break;
             }
-            return _context46.abrupt("return");
+            return _context47.abrupt("return");
           case 2:
-            _context46.next = 4;
+            _context47.next = 4;
             return saveShopping(shopItems().map(function (i) {
               return i.id === e.target.dataset.id ? _objectSpread(_objectSpread({}, i), {}, {
                 done: e.target.checked
@@ -5338,12 +5659,12 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             showShopping();
           case 5:
           case "end":
-            return _context46.stop();
+            return _context47.stop();
         }
-      }, _callee46);
+      }, _callee47);
     }));
-    return function (_x43) {
-      return _ref32.apply(this, arguments);
+    return function (_x46) {
+      return _ref34.apply(this, arguments);
     };
   }());
   $('#sheet').addEventListener('click', function (e) {
@@ -5385,86 +5706,86 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     steps: ['Mettre la farine et le sel dans un saladier, creuser un puits et y casser les œufs.', 'Mélanger en versant le lait petit à petit, puis ajouter le beurre fondu.', 'Laisser reposer la pâte 30 min.', 'Cuire chaque crêpe environ 1 min par face dans une poêle chaude légèrement beurrée.'],
     notes: 'Si la pâte est trop épaisse, ajoutez un peu de lait.'
   };
-  function upgrade(_x44, _x45) {
+  function upgrade(_x47, _x48) {
     return _upgrade.apply(this, arguments);
   }
   function _upgrade() {
-    _upgrade = _asyncToGenerator(_regeneratorRuntime().mark(function _callee69(recipes, meals) {
-      var _iterator31, _step31, r;
-      return _regeneratorRuntime().wrap(function _callee69$(_context69) {
-        while (1) switch (_context69.prev = _context69.next) {
+    _upgrade = _asyncToGenerator(_regeneratorRuntime().mark(function _callee72(recipes, meals) {
+      var _iterator33, _step33, r;
+      return _regeneratorRuntime().wrap(function _callee72$(_context72) {
+        while (1) switch (_context72.prev = _context72.next) {
           case 0:
-            _context69.next = 2;
+            _context72.next = 2;
             return kv.get('format');
           case 2:
-            _context69.t0 = _context69.sent;
-            if (!(_context69.t0 === 2)) {
-              _context69.next = 5;
+            _context72.t0 = _context72.sent;
+            if (!(_context72.t0 === 2)) {
+              _context72.next = 5;
               break;
             }
-            return _context69.abrupt("return");
+            return _context72.abrupt("return");
           case 5:
-            _iterator31 = _createForOfIteratorHelper(recipes);
+            _iterator33 = _createForOfIteratorHelper(recipes);
             try {
-              for (_iterator31.s(); !(_step31 = _iterator31.n()).done;) {
-                r = _step31.value;
+              for (_iterator33.s(); !(_step33 = _iterator33.n()).done;) {
+                r = _step33.value;
                 if (r.sync && !r.sync.dirty) r.sync.stale = true;
               }
             } catch (err) {
-              _iterator31.e(err);
+              _iterator33.e(err);
             } finally {
-              _iterator31.f();
+              _iterator33.f();
             }
-            _context69.next = 9;
+            _context72.next = 9;
             return tx('recipes', 'readwrite', function (s) {
-              var _iterator32 = _createForOfIteratorHelper(recipes),
-                _step32;
+              var _iterator34 = _createForOfIteratorHelper(recipes),
+                _step34;
               try {
-                for (_iterator32.s(); !(_step32 = _iterator32.n()).done;) {
-                  var r = _step32.value;
+                for (_iterator34.s(); !(_step34 = _iterator34.n()).done;) {
+                  var r = _step34.value;
                   s.put(r);
                 }
               } catch (err) {
-                _iterator32.e(err);
+                _iterator34.e(err);
               } finally {
-                _iterator32.f();
+                _iterator34.f();
               }
             });
           case 9:
             if (!(meals !== null && meals !== void 0 && meals.base)) {
-              _context69.next = 13;
+              _context72.next = 13;
               break;
             }
             meals.base = 'ancienne';
-            _context69.next = 13;
+            _context72.next = 13;
             return kv.set('menu', meals);
           case 13:
-            _context69.next = 15;
+            _context72.next = 15;
             return kv.set('cursor', null);
           case 15:
-            _context69.next = 17;
+            _context72.next = 17;
             return kv.set('format', 2);
           case 17:
           case "end":
-            return _context69.stop();
+            return _context72.stop();
         }
-      }, _callee69);
+      }, _callee72);
     }));
     return _upgrade.apply(this, arguments);
   }
   (function () {
-    var _start = _asyncToGenerator(_regeneratorRuntime().mark(function _callee47() {
-      var _yield$Promise$all, _yield$Promise$all2, recipes, own, common, mode, lock, meals, _iterator17, _step17, key, _iterator18, _step18, r;
-      return _regeneratorRuntime().wrap(function _callee47$(_context47) {
-        while (1) switch (_context47.prev = _context47.next) {
+    var _start = _asyncToGenerator(_regeneratorRuntime().mark(function _callee48() {
+      var _yield$Promise$all, _yield$Promise$all2, recipes, own, common, mode, lock, meals, _iterator19, _step19, key, _iterator20, _step20, r;
+      return _regeneratorRuntime().wrap(function _callee48$(_context48) {
+        while (1) switch (_context48.prev = _context48.next) {
           case 0:
-            _context47.prev = 0;
-            _context47.next = 3;
+            _context48.prev = 0;
+            _context48.next = 3;
             return Promise.all([tx('recipes', 'readonly', function (s) {
               return s.getAll();
             }), kv.get('shopping'), kv.get('sharedList'), kv.get('listMode'), kv.get('lock'), kv.get('menu'), sync.load()]);
           case 3:
-            _yield$Promise$all = _context47.sent;
+            _yield$Promise$all = _context48.sent;
             _yield$Promise$all2 = _slicedToArray(_yield$Promise$all, 6);
             recipes = _yield$Promise$all2[0];
             own = _yield$Promise$all2[1];
@@ -5472,47 +5793,47 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             mode = _yield$Promise$all2[3];
             lock = _yield$Promise$all2[4];
             meals = _yield$Promise$all2[5];
-            _context47.next = 13;
+            _context48.next = 13;
             return upgrade(recipes, meals);
           case 13:
-            _context47.t0 = _createForOfIteratorHelper;
-            _context47.next = 16;
+            _context48.t0 = _createForOfIteratorHelper;
+            _context48.next = 16;
             return kv.get('have');
           case 16:
-            _context47.t1 = _context47.sent;
-            if (_context47.t1) {
-              _context47.next = 19;
+            _context48.t1 = _context48.sent;
+            if (_context48.t1) {
+              _context48.next = 19;
               break;
             }
-            _context47.t1 = [];
+            _context48.t1 = [];
           case 19:
-            _context47.t2 = _context47.t1;
-            _iterator17 = (0, _context47.t0)(_context47.t2);
+            _context48.t2 = _context48.t1;
+            _iterator19 = (0, _context48.t0)(_context48.t2);
             try {
-              for (_iterator17.s(); !(_step17 = _iterator17.n()).done;) {
-                key = _step17.value;
+              for (_iterator19.s(); !(_step19 = _iterator19.n()).done;) {
+                key = _step19.value;
                 _have.add(key);
               }
             } catch (err) {
-              _iterator17.e(err);
+              _iterator19.e(err);
             } finally {
-              _iterator17.f();
+              _iterator19.f();
             }
-            _context47.next = 24;
+            _context48.next = 24;
             return kv.get('usual');
           case 24:
-            _context47.t3 = _context47.sent;
-            if (_context47.t3) {
-              _context47.next = 27;
+            _context48.t3 = _context48.sent;
+            if (_context48.t3) {
+              _context48.next = 27;
               break;
             }
-            _context47.t3 = [];
+            _context48.t3 = [];
           case 27:
-            _usual = _context47.t3;
-            _iterator18 = _createForOfIteratorHelper(recipes);
+            _usual = _context48.t3;
+            _iterator20 = _createForOfIteratorHelper(recipes);
             try {
-              for (_iterator18.s(); !(_step18 = _iterator18.n()).done;) {
-                r = _step18.value;
+              for (_iterator20.s(); !(_step20 = _iterator20.n()).done;) {
+                r = _step20.value;
                 r.sync || (r.sync = {
                   dirty: true,
                   base: ''
@@ -5520,27 +5841,27 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
                 remember(r);
               }
             } catch (err) {
-              _iterator18.e(err);
+              _iterator20.e(err);
             } finally {
-              _iterator18.f();
+              _iterator20.f();
             }
             lists.own = own || [];
             lists.shared = common || lists.shared;
             Object.assign(menu, meals);
             lists.mode = shared() && mode === 'shared' ? 'shared' : 'own';
             lockId = shared() && lock || null;
-            _context47.next = 42;
+            _context48.next = 42;
             break;
           case 37:
-            _context47.prev = 37;
-            _context47.t4 = _context47["catch"](0);
-            console.error(_context47.t4);
+            _context48.prev = 37;
+            _context48.t4 = _context48["catch"](0);
+            console.error(_context48.t4);
             view.innerHTML = '<div class="empty"><h2>Recettes inaccessibles</h2><p>Le stockage de cet appareil ne répond pas. Fermez puis rouvrez l\'application, et évitez la navigation privée.</p></div>';
-            return _context47.abrupt("return");
+            return _context48.abrupt("return");
           case 42:
             try {
               localStorage.removeItem('timers');
-            } catch (_unused9) {}
+            } catch (_unused10) {}
             if (lockId) setLocked(true);
             updateBadge();
             emptyTrash().catch(console.error);
@@ -5549,9 +5870,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
           case 49:
           case "end":
-            return _context47.stop();
+            return _context48.stop();
         }
-      }, _callee47, null, [[0, 37]]);
+      }, _callee48, null, [[0, 37]]);
     }));
     function start() {
       return _start.apply(this, arguments);

@@ -272,6 +272,82 @@ function parseRecipeText(text) {
   return { ...out, notes: out.notes.join('\n') };
 }
 
+/* ---------- Recette importée depuis un lien ---------- */
+// Le lien contenu dans un texte court (« Gratin, à voir ici : https://… »), ou '' si c'est le texte d'une recette.
+function linkIn(text) {
+  const t = text.trim();
+  const full = /^[\w-]+(?:\.[\w-]+)+\/\S+$/.test(t) ? 'https://' + t : t;
+  const m = full.match(/https?:\/\/[^\s<>"]+/i);
+  if (!m || full.length - m[0].length > 200 || full.split(/\n/).length > 4) return '';
+  const [address, query = ''] = m[0].replace(/#.*$/, '').replace(/[.,;:!)»]+$/, '').split(/\?(.*)/);
+  const kept = query.split('&').filter(p => p && !/^(?:utm_\w+|fbclid|gclid|igshid)=/i.test(p)).join('&'); // sans les traceurs
+  return address + (kept ? '?' + kept : '');
+}
+const KINDS = [['Apéritif', /aperiti|amuse.bouche|tapas|appetizer/], ['Accompagnement', /accompagnement|side dish/],
+  ['Dessert', /dessert|gateau|biscuit|gouter|patisserie|confiserie|cake|cookie|glace/], ['Petit-déjeuner', /petit.dejeuner|breakfast|brunch/],
+  ['Boisson', /boisson|cocktail|smoothie|drink|beverage/], ['Entrée', /entree|starter|soupe|veloute/], ['Plat', /\bplats?\b|main (?:course|dish)|\bdiner\b|dinner/],
+  ['Sauce', /sauce|condiment/]];
+// Lit la description standard (schema.org/Recipe) que les sites de cuisine placent dans leurs pages. null s'il n'y en a pas.
+function parseRecipePage(html, link) {
+  const list = v => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]);
+  // Analyser la page avec DOMParser n'exécute rien et ne charge rien.
+  const parse = s => new DOMParser().parseFromString(s, 'text/html');
+  const lines = v => {
+    if (typeof v !== 'string' && typeof v !== 'number') return [];
+    let s = String(v);
+    for (let i = 0; i < 2 && /[<&]/.test(s); i++) s = parse(s.replace(/\r?\n/g, ' ').replace(/<br\b|<\/(?:p|li|div|h\d)>/gi, '\n$&')).body.textContent; // parfois encodé deux fois
+    return s.split(/[\r\n]+/).map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  };
+  const one = v => lines(v).join(' ');
+  const found = [];
+  const look = (v, depth) => {
+    if (!v || typeof v !== 'object' || depth > 8) return;
+    if (list(v['@type']).some(t => /(?:^|[/:])Recipe$/.test(t))) found.push(v);
+    for (const x of Object.values(v)) look(x, depth + 1);
+  };
+  for (const el of Array.from(parse(html).querySelectorAll('script[type*="ld+json"]'))) {
+    // Certains sites laissent des retours à la ligne au milieu des textes, ce que JSON interdit.
+    try { look(JSON.parse(el.textContent.replace(/[\u0000-\u001f]+/g, ' ').replace(/^\s*<!--|-->\s*$/g, '').replace(/;\s*$/, '')), 0); } catch { /* bloc abîmé */ }
+  }
+  const amount = r => list(r.recipeIngredient || r.ingredients).length;
+  const r = found.find(x => amount(x) && x.recipeInstructions) || found.find(amount);
+  if (!r) return null;
+
+  const minutes = v => {
+    const m = one(v).match(/^P(?:(\d+)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+)(?:\.\d+)?S)?)?$/i);
+    return m ? Math.round((m[1] || 0) * 1440 + (m[2] || 0) * 60 + +(m[3] || 0) + (m[4] || 0) / 60) : Math.round((findDurations(one(v))[0] || 0) / 60);
+  };
+  const cook = minutes(r.cookTime), prep = minutes(r.prepTime) || Math.max(0, minutes(r.totalTime) - cook);
+  const servings = list(r.recipeYield).map(v => +(one(v).match(/\d+/) || [0])[0]).find(n => n > 0 && n < 1000) || 0;
+  const ingredients = list(r.recipeIngredient || r.ingredients).flatMap(lines)
+    .map(l => l.replace(/^(\d+)\.(\d+)/, '$1,$2').replace(/^(\D*)([\d,]+)(.*?)\(s\)/, (all, a, n, b) => a + n + b + (parseFloat(n.replace(',', '.')) >= 2 ? 's' : '')).replace(/\(s\)/g, '').replace(/^[-•*]\s*/, ''))
+    .filter(Boolean);
+  const steps = [];
+  const addSteps = v => {
+    for (const s of list(v)) {
+      if (s && typeof s === 'object') {
+        if (s.itemListElement) {
+          const from = steps.length, name = one(s.name).replace(/\s*:$/, '');
+          addSteps(s.itemListElement);
+          if (name && steps.length > from && !/^(?:etapes?|preparation|instructions?|recette)$/.test(normalize(name))) steps[from] = `${name} : ${steps[from]}`;
+        } else addSteps(s.text || s.name || s.item);
+      } else for (const l of lines(s)) {
+        const step = l.replace(/^étape\s+\d+\s*[:.)–-]?\s*/i, '').replace(/^\d+\s*[.)]\s+/, '').trim();
+        if (step) steps.push(step);
+      }
+    }
+  };
+  addSteps(r.recipeInstructions);
+  const kind = v => { const t = normalize(list(v).map(one).join(' ')); return (KINDS.find(([, re]) => re.test(t)) || [''])[0]; };
+  const pictures = list(r.image).map(i => (i && typeof i === 'object' ? i.url || i.contentUrl : i)).flatMap(list)
+    .filter(u => typeof u === 'string').map(u => u.trim().replace(/^\/\//, 'https://').replace(/^http:/i, 'https:')).filter(u => /^https:\/\//i.test(u));
+  return {
+    title: one(r.name).replace(/\s*[:|–-]\s*(?:la )?(?:meilleure )?recette\b.*$/i, '').slice(0, 200),
+    category: kind(r.recipeCategory) || kind(r.keywords), servings, prep, cook, ingredients, steps, notes: '', source: link,
+    image: pictures.find(u => /\.jpe?g\b/i.test(u)) || pictures[0] || '', // JPEG d'abord : lisible par tous les appareils
+  };
+}
+
 const isPhoto = v => typeof v === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
 
 // Nettoie une recette venue d'un fichier ; null si elle est inutilisable.
