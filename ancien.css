@@ -1,0 +1,164 @@
+/* Affichage pour les vieux navigateurs (iPad sous iOS 9), chargé après style.css par demarrage.js.
+   Sans : grid, gap, inset, aspect-ratio, object-fit, env(), dvh, clamp(), :is(), :focus-visible. */
+:root.ancien { --bottom: 0px; --round: -apple-system, "Helvetica Neue", sans-serif; }
+.ancien * { grid-gap: 0 !important; gap: 0 !important; aspect-ratio: auto !important; }
+.ancien body { padding: 0 0 84px; font-family: -apple-system, "Helvetica Neue", sans-serif; }
+.ancien body[data-page=cuisiner] { padding-bottom: 8px; }
+.ancien body, .ancien h1, .ancien h2 { word-wrap: break-word; }
+.ancien h1, .ancien h2, .ancien .card strong, .ancien .mid { font-weight: 700; }
+.ancien .bar, .ancien .cook footer { position: -webkit-sticky; position: sticky; }
+.ancien button { padding-left: 0; padding-right: 0; }
+.ancien .btn { padding-left: 18px; padding-right: 18px; }
+.ancien .btn.small { padding-left: 14px; padding-right: 14px; }
+.ancien textarea, .ancien input { -webkit-appearance: none; }
+.ancien input[type=checkbox] { -webkit-appearance: checkbox; }
+.ancien .btn.wide { display: block; line-height: 28px; }
+
+/* Ronds et icônes centrés */
+.ancien .round, .ancien .stepper button { display: block; -webkit-flex: none; flex: none; padding: 0; }
+.ancien .round svg, .ancien .stepper button svg { display: block; margin: auto; }
+.ancien a.round svg { margin: 10px; }
+.ancien .bar > * { margin-left: 8px; }
+.ancien .bar > :first-child { margin-left: 0; }
+
+/* Photos : la classe fith ou fitw est posée par complements.js */
+.ancien .thumb, .ancien .hero, .ancien .strip > *, .ancien #preview, .ancien .scroller button { position: relative; }
+.ancien .thumb { height: 0; padding-bottom: 100%; }
+.ancien .hero { height: 0; padding-bottom: 75%; }
+.ancien img { position: absolute; top: 50%; left: 50%; width: 100%; height: 100%; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); }
+.ancien img.fitw { width: 100%; height: auto; }
+.ancien img.fith { width: auto; height: 100%; max-width: none; }
+.ancien .noimg { display: block; position: absolute; top: 0; left: 0; }
+.ancien .noimg svg { position: absolute; top: 31%; left: 31%; }
+.ancien .fav { display: block; padding: 7px; }
+.ancien .fav svg { display: block; }
+.ancien .strip { margin: 0 -10px -10px 0; }
+.ancien .strip > * { margin: 0 10px 10px 0; }
+.ancien .strip .round { position: absolute; margin: 0; background: rgba(15, 15, 17, .75); }
+
+/* Liste des recettes */
+.ancien .chips button { margin-right: 8px; padding: 6px 16px; }
+.ancien .chips { -webkit-overflow-scrolling: touch; }
+.ancien .chips.wrap button { margin-bottom: 8px; }
+.ancien .grid { display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; margin-right: -14px; }
+.ancien .grid li { width: 50%; padding: 0 14px 20px 0; }
+.ancien .empty { display: block; }
+.ancien .empty > * { margin-bottom: 14px; }
+
+/* Recette */
+.ancien .recipe, .ancien .recipe > div { display: block; }
+.ancien .recipe > div > * { margin-bottom: 16px; }
+.ancien .recipe .meta { margin-top: -8px; }
+.ancien .row > * { margin: 4px 0; }
+.ancien .stepper > * { margin-left: 10px; }
+.ancien .steps { display: block; }
+.ancien .steps li { display: -webkit-flex; display: flex; -webkit-align-items: flex-start; align-items: flex-start; margin-bottom: 18px; word-wrap: break-word; }
+.ancien .steps li::before { display: block; -webkit-flex: none; flex: none; margin-right: 12px; line-height: 32px; text-align: center; }
+
+/* Formulaires */
+.ancien .fields, .ancien .extras, .ancien .panel { display: block; }
+.ancien .fields > *, .ancien .fields label:not(.btn) { display: block; margin-bottom: 18px; }
+.ancien .fields > .photo, .ancien .fields > .three { display: -webkit-flex; display: flex; }
+.ancien .fields input, .ancien .fields select, .ancien .fields textarea { margin-top: 6px; font-weight: 400; }
+.ancien .fields small { display: block; }
+.ancien .fields .three label { -webkit-flex: 1; flex: 1; min-width: 0; margin: 0 0 0 10px; }
+.ancien .fields .three label:first-child { margin-left: 0; }
+.ancien .photo > * { margin: 0 10px 0 0; }
+.ancien .extras > * { margin-top: 8px; }
+.ancien .btn input[type=file] { margin: 0; }
+.ancien .panel > * { margin-bottom: 16px; }
+.ancien .segment { display: -webkit-flex; display: flex; }
+.ancien .segment button { -webkit-flex: 1; flex: 1; }
+.ancien #login { max-width: 420px; }
+.ancien #lock { top: 0; right: 0; bottom: 0; left: 0; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; }
+
+/* Courses et menu */
+.ancien .addline input { margin-right: 8px; }
+.ancien .usual .btn { margin: 0 8px 8px 0; }
+.ancien .shop label > input { margin-right: 14px; }
+.ancien .actions { margin: 0 -10px 0 0; }
+.ancien .actions > * { margin: 0 10px 10px 0; }
+.ancien .day, .ancien .picks { display: block; }
+.ancien .day h2 { margin-bottom: 6px; }
+.ancien .day li > *, .ancien .trash li > *, .ancien .planline > * { margin-left: 8px; }
+.ancien .day li > :first-child, .ancien .trash li > :first-child, .ancien .planline > :first-child { margin-left: 0; }
+.ancien .slot { display: -webkit-flex; display: flex; -webkit-align-items: flex-start; align-items: flex-start; }
+.ancien .slot h3 { -webkit-flex: none; flex: none; width: 56px; }
+.ancien .slot ul { -webkit-flex: 1; flex: 1; min-width: 0; margin-right: 8px; }
+.ancien .idea, .ancien .lines a { display: -webkit-flex; display: flex; }
+.ancien .idea > *, .ancien .lines a > * { -webkit-flex: 1; flex: 1; min-width: 0; }
+.ancien .idea .thumb, .ancien .lines .thumb { -webkit-flex: none; flex: none; width: 64px; height: 64px; padding: 0; margin-right: 14px; }
+.ancien .idea .thumb { width: 96px; height: 96px; }
+.ancien .picks > * { margin-bottom: 8px; }
+.ancien .picks .btn.wide { text-align: left; }
+.ancien .picks .planline .btn { text-align: center; }
+
+/* Mode cuisine */
+.ancien .cook { min-height: calc(100vh - 8px); }
+.ancien .cook > * { margin-bottom: 18px; }
+.ancien .cook footer { margin-bottom: 0; }
+.ancien .cook footer .btn:first-child { margin-right: 10px; }
+.ancien .now { margin-top: 0; font-family: -apple-system, "Helvetica Neue", sans-serif; font-size: 28px; line-height: 1.3; font-weight: 600; }
+.ancien .size1 .now { font-size: 36px; }
+.ancien .size2 .now { font-size: 46px; }
+.ancien .cook .ingredients { font-size: 17px; }
+.ancien .size1 .ingredients { font-size: 22px; }
+.ancien .size2 .ingredients { font-size: 28px; }
+
+/* Barre du bas */
+.ancien #tabs { top: auto; right: 0; bottom: 0; left: 0; }
+.ancien #tabs a { display: block; text-align: center; }
+.ancien #tabs svg, .ancien #tabs span { display: block; margin: 0 auto 2px; }
+.ancien body[data-page=connexion] #tabs, .ancien body[data-page=cuisiner] #tabs,
+.ancien body[data-page=nouvelle] #tabs, .ancien body[data-page=modifier] #tabs { display: none; }
+
+/* Fenêtres */
+#backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 6; background: rgba(0, 0, 0, .6); cursor: pointer; }
+.ancien #sheet { display: none; position: fixed; top: auto; right: 0; bottom: 0; left: 0; z-index: 7; max-height: 88vh; margin: 0 auto; padding: 24px 20px; -webkit-overflow-scrolling: touch; }
+.ancien #sheet[open] { display: block; }
+.ancien #sheet > * { margin-bottom: 12px; }
+.ancien #sheet > :last-child { margin-bottom: 0; }
+.ancien #sheet.viewer { top: 0; max-height: none; height: 100%; padding: 0; }
+.ancien .viewer > .round { top: 12px; right: 12px; z-index: 8; }
+.ancien #sheet .scroller { margin: 0; -webkit-overflow-scrolling: touch; }
+.ancien #toast { top: 72px; z-index: 20; }
+
+@media (min-width: 700px) {
+  .ancien body[data-page=liste] main, .ancien body[data-page=frigo] main, .ancien body[data-page=menu] main,
+  .ancien body[data-page=recette] main, .ancien body[data-page=cuisiner] main { max-width: 1180px; }
+  .ancien .grid { margin-right: -20px; }
+  .ancien .grid li { width: 33.33%; padding: 0 20px 28px 0; }
+  .ancien .hero { padding-bottom: 56.25%; }
+  .ancien .week, .ancien .lines { display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-justify-content: space-between; justify-content: space-between; }
+  .ancien .week > *, .ancien .lines > * { width: 48%; }
+  .ancien .actions .wide { -webkit-flex: 1; flex: 1; }
+  .ancien #sheet:not(.viewer) { top: 50%; right: auto; bottom: auto; left: 50%; width: 540px; margin: 0; padding: 28px; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); }
+}
+@media (min-width: 700px) and (min-height: 500px) {
+  .ancien .now { font-size: 42px; }
+  .ancien .size1 .now { font-size: 54px; }
+  .ancien .size2 .now { font-size: 68px; }
+  .ancien .cook .ingredients { font-size: 21px; }
+  .ancien .size1 .ingredients { font-size: 27px; }
+  .ancien .size2 .ingredients { font-size: 34px; }
+}
+@media (min-width: 900px) and (orientation: landscape) {
+  .ancien .grid li { width: 25%; }
+  .ancien .recipe { display: -webkit-flex; display: flex; -webkit-align-items: flex-start; align-items: flex-start; }
+  .ancien .recipe > div { -webkit-flex: 1; flex: 1; min-width: 0; }
+  .ancien .recipe > div:last-child { margin-left: 44px; }
+}
+@media (min-width: 900px) and (min-height: 500px) and (orientation: landscape) {
+  .ancien .cook { display: block; position: relative; height: calc(100vh - 8px); }
+  .ancien .cook > details { position: absolute; top: 88px; bottom: 100px; left: 0; width: 31%; margin: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .ancien .cook > .now { position: absolute; top: 88px; right: 0; bottom: 100px; left: 35%; margin: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .ancien .cook.alone > .now { left: 0; }
+  .ancien .cook > footer { position: absolute; right: 0; bottom: 0; left: 0; }
+}
+
+/* iPhone à encoche resté sous iOS 11 à 15.3 */
+@supports (padding: env(safe-area-inset-bottom)) {
+  :root.ancien { --bottom: env(safe-area-inset-bottom, 0px); }
+  .ancien body { padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(84px + env(safe-area-inset-bottom)) env(safe-area-inset-left); }
+  .ancien #sheet:not(.viewer) { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+}

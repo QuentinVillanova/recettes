@@ -394,6 +394,7 @@ function recipeText(r) {
 
 /* ---------- Partage d'une recette ---------- */
 const sendsFiles = isIOS || /Android/.test(navigator.userAgent); // ailleurs, télécharger est plus simple
+const canSave = 'download' in HTMLAnchorElement.prototype || !!navigator.canShare; // faux avant iOS 13 : ni PDF ni export possibles
 let shareFile = null, shareText = '';
 async function pdfPhoto(url) {
   const img = new Image();
@@ -425,11 +426,12 @@ async function openShare({ title, note, text, make }) {
   shareFile = null;
   shareText = text;
   el.innerHTML = `<h2 id="sheetTitle">${title}</h2>
-    <p class="meta">${note}</p>
-    <button class="btn primary wide" data-act="sharepdf" disabled>Préparation du PDF…</button>
-    <button class="btn wide" data-act="sharetext">${navigator.share ? 'Envoyer en texte' : 'Copier le texte'}</button>
+    <p class="meta">${canSave ? note : 'Cet appareil est trop ancien pour créer le PDF. Faites-le depuis un appareil plus récent.'}</p>
+    ${canSave ? '<button class="btn primary wide" data-act="sharepdf" disabled>Préparation du PDF…</button>' : ''}
+    <button class="btn wide" data-act="sharetext">${navigator.share ? 'Envoyer en texte' : canSave ? 'Copier le texte' : 'Envoyer par e-mail'}</button>
     <button class="btn wide" data-act="closesheet">Annuler</button>`;
   el.showModal();
+  if (!canSave) return;
   const button = $('[data-act=sharepdf]', el);
   try {
     const file = await make();
@@ -514,19 +516,22 @@ function renderPreview() {
 }
 // Réduit une image pour qu'elle tienne dans un document Firestore (1 Mio au plus, texte compris).
 const PHOTO_MAX = 700000;
-async function encodePhoto(url, largest = 1200) {
+// turn : sens de la photo (1 à 8, norme Exif), quand le navigateur ne la redresse pas lui-même.
+async function encodePhoto(url, largest = 1200, turn = 1) {
   const img = new Image();
   img.src = url;
   await img.decode();
   for (let side = largest, quality = 0.82; ; side *= 0.8, quality = 0.75) {
     const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.naturalWidth * k));
-    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
+    c.width = turn > 4 ? h : w;
+    c.height = turn > 4 ? w : h;
     const g = c.getContext('2d');
     g.fillStyle = '#fff';
     g.fillRect(0, 0, c.width, c.height);
-    g.drawImage(img, 0, 0, c.width, c.height);
+    if (turn > 1) g.setTransform(...[[-1, 0, 0, 1, w, 0], [-1, 0, 0, -1, w, h], [1, 0, 0, -1, 0, h], [0, 1, 1, 0, 0, 0], [0, 1, -1, 0, h, 0], [0, -1, -1, 0, h, w], [0, -1, 1, 0, 0, w]][turn - 2]);
+    g.drawImage(img, 0, 0, w, h);
     const data = c.toDataURL('image/jpeg', quality);
     if (data.length <= PHOTO_MAX) return data;
   }
@@ -544,7 +549,7 @@ async function pickPhoto(e) {
   for (const file of files) {
     const url = URL.createObjectURL(file);
     try {
-      const photo = await encodePhoto(url, extra ? 1600 : 1200); // plus fine : une fiche manuscrite doit rester lisible
+      const photo = await encodePhoto(url, extra ? 1600 : 1200, window.photoTurn ? await window.photoTurn(file) : 1); // plus fine : une fiche manuscrite doit rester lisible
       if ($('#form') !== form) return; // l'utilisateur a quitté le formulaire entre-temps
       if (extra) formExtra.push({ photo }); else formPhoto = photo;
       formDirty = true;
@@ -557,7 +562,8 @@ async function pickPhoto(e) {
 }
 async function submitForm(form, old) {
   if (photoBusy) return toast('La photo est encore en préparation.');
-  const f = Object.fromEntries(new FormData(form));
+  const f = {};
+  for (const el of Array.from(form.elements)) if (el.name) f[el.name] = el.value;
   const r = cleanRecipe({
     id: old?.id || uid(), title: f.title, category: f.category, temp: f.temp, servings: f.servings, prep: f.prep, cook: f.cook,
     ingredients: splitLines(f.ingredients), steps: splitLines(f.steps, true),
@@ -797,6 +803,7 @@ function showSettings() {
   $('#import').addEventListener('change', importFile);
 }
 async function exportAll() {
+  if (!canSave) return toast("Cet appareil est trop ancien pour l'export. Faites-le depuis un appareil plus récent.");
   const recipes = [];
   for (const r of state.recipes.values()) {
     const photos = [];
@@ -959,6 +966,7 @@ const actions = {
     if (navigator.share) {
       try { return await navigator.share({ text }); } catch (e) { if (e.name === 'AbortError') return; }
     }
+    if (!canSave) { location.href = `mailto:?subject=${encodeURIComponent(text.split('\n')[0])}&body=${encodeURIComponent(text)}`; return; }
     try { await navigator.clipboard.writeText(text); toast('Texte copié'); } catch { toast("Le partage n'est pas disponible ici."); }
   },
   less() { const r = currentRecipe(); state.servings[r.id] = Math.max(1, servingsOf(r) - 1); refreshRecipe(r, 'less'); },

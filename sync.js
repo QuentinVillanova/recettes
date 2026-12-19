@@ -78,7 +78,7 @@ function createSync({ config, http, records, save, kv, makeId, loadPhoto = r => 
     const used = auth;
     const r = await call(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(config.apiKey)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: used.refreshToken }).toString(),
+      body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(used.refreshToken)}`,
     });
     if (auth !== used) throw new SyncError('auth');
     if (!r.ok) {
@@ -192,7 +192,7 @@ function createSync({ config, http, records, save, kv, makeId, loadPhoto = r => 
   async function pull() {
     // Relit un peu avant le dernier repère, au cas où deux envois se seraient croisés.
     const saved = await kv.get('cursor');
-    let page = saved ? { since: new Date(Date.parse(saved) - 120000).toISOString() } : {};
+    let page = saved ? { since: new Date(Date.parse(saved.replace(/(\.\d{3})\d+/, '$1')) - 120000).toISOString() } : {};
     for (;;) {
       const query = {
         from: [{ collectionId: 'recipes' }],

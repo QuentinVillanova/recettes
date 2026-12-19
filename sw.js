@@ -1,10 +1,11 @@
 'use strict';
 // Sert l'application depuis le cache (hors ligne) et la met à jour en arrière-plan :
 // une nouvelle version mise en ligne apparaît à l'ouverture suivante.
-const CACHE = 'recettes-v5';
-const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'config.js', 'sync.js', 'lock.js', 'pdf.js', 'app.js', 'manifest.webmanifest',
+const CACHE = 'recettes-v6';
+const FILES = ['./', 'index.html', 'style.css', 'demarrage.js', 'logic.js', 'config.js', 'sync.js', 'lock.js', 'pdf.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
-const KNOWN = new Set(FILES.map(f => new URL(f, self.registration.scope).href));
+const OLD = ['ancien.js', 'ancien.css']; // gardés seulement par les appareils qui s'en servent
+const KNOWN = new Set([...FILES, ...OLD].map(f => new URL(f, self.registration.scope).href));
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE)
