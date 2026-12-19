@@ -11,7 +11,8 @@ class SyncError extends Error {
 
 // Une photo supplémentaire est un enregistrement à part, { id, photoOf: recette, at, photo } : créée ou supprimée, jamais modifiée.
 const recipeData = r => JSON.stringify(r.photoOf ? { photoOf: r.photoOf, at: r.at } : {
-  title: r.title, category: r.category, temp: r.temp || undefined, servings: r.servings, prep: r.prep, cook: r.cook,
+  title: r.title, categories: r.categories, category: r.categories?.[0], // la seconde pour les appareils pas encore à jour
+  temp: r.temp || undefined, servings: r.servings, prep: r.prep, cook: r.cook,
   ingredients: r.ingredients, steps: r.steps, notes: r.notes, source: r.source, updatedAt: r.updatedAt,
   deletedAt: r.deletedAt, // seulement dans la corbeille
 });

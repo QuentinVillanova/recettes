@@ -94,7 +94,22 @@ section { margin-top: 12px; }
 .fields label:not(.btn) { display: grid; gap: 6px; font-weight: 600; min-width: 0; align-content: end; }
 .fields label > :is(input, select, textarea) { font-weight: 400; }
 .fields small { font-weight: 400; color: var(--soft); font-size: 14px; }
-.three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.group > small, .group > label { display: block !important; }
+.group > label { margin-bottom: 6px; }
+.group .chips { margin: 0; padding: 10px 0; }
+.group .addline { margin: 0; }
+.items { margin-top: 8px; counter-reset: n; }
+.items li { display: flex; align-items: flex-start; margin-bottom: 8px; }
+ol.items li::before { counter-increment: n; content: counter(n); flex: none; width: 28px; line-height: 48px; font-weight: 700; color: var(--accent); }
+.items textarea { flex: 1; min-width: 0; resize: none; overflow: hidden; }
+.items button { flex: none; width: 40px; height: 48px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--soft); }
+.items svg { display: block; width: 22px; height: 22px; margin: auto; }
+.number { display: flex; align-items: center; }
+.number input { width: 96px; margin: 0 10px; text-align: center; font-variant-numeric: tabular-nums; }
+.number button { flex: none; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: var(--tint); color: var(--accent); }
+.number svg { display: block; margin: auto; }
+.three { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+
 .three label { font-size: 15px; }
 .photo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 #preview { width: 88px; height: 88px; border-radius: 16px; overflow: hidden; background: var(--tint); }

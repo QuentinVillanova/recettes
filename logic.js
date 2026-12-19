@@ -118,7 +118,7 @@ const mondayOf = d => addDays(d, -((d.getDay() + 6) % 7));
 // Plats à proposer pour un jour : ceux prévus à moins de deux semaines de là sont écartés.
 // S'ils le sont tous, on les propose quand même.
 function mealIdeas(recipes, items, day) {
-  const of = cats => recipes.filter(r => cats.includes(r.category));
+  const of = cats => recipes.filter(r => cats.some(c => r.categories.includes(c)));
   let list = of(['Plat']);
   if (!list.length) list = of(['Entrée', 'Accompagnement']);
   if (!list.length) list = [...recipes];
@@ -338,12 +338,13 @@ function parseRecipePage(html, link) {
     }
   };
   addSteps(r.recipeInstructions);
-  const kind = v => { const t = normalize(list(v).map(one).join(' ')); return (KINDS.find(([, re]) => re.test(t)) || [''])[0]; };
+  const kinds = v => { const t = normalize(list(v).map(one).join(' ')); return KINDS.filter(([, re]) => re.test(t)).map(([name]) => name); };
+  const own = kinds(r.recipeCategory);
   const pictures = list(r.image).map(i => (i && typeof i === 'object' ? i.url || i.contentUrl : i)).flatMap(list)
     .filter(u => typeof u === 'string').map(u => u.trim().replace(/^\/\//, 'https://').replace(/^http:/i, 'https:')).filter(u => /^https:\/\//i.test(u));
   return {
     title: one(r.name).replace(/\s*[:|–-]\s*(?:la )?(?:meilleure )?recette\b.*$/i, '').slice(0, 200),
-    category: kind(r.recipeCategory) || kind(r.keywords), servings, prep, cook, ingredients, steps, notes: '', source: link,
+    categories: own.length ? own : kinds(r.keywords).slice(0, 1), servings, prep, cook, ingredients, steps, notes: '', source: link,
     image: pictures.find(u => /\.jpe?g\b/i.test(u)) || pictures[0] || '', // JPEG d'abord : lisible par tous les appareils
   };
 }
@@ -356,10 +357,11 @@ function cleanRecipe(r, makeId) {
   const str = v => (typeof v === 'string' ? v : '');
   const int = (v, max) => Math.min(max, Math.max(0, Math.round(Number(v)) || 0));
   const list = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()) : []);
+  const tags = list(r.categories);
   return {
     id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : makeId(),
     title: r.title.trim(),
-    category: str(r.category) || 'Autre',
+    categories: tags.length ? [...new Set(tags)] : [str(r.category) || 'Autre'], // « category » : une seule, avant la version 8
     temp: ['chaud', 'froid', 'deux'].includes(r.temp) ? r.temp : '',
     servings: int(r.servings, 999) || 4,
     prep: int(r.prep, 9999),

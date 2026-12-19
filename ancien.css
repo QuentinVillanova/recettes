@@ -72,6 +72,13 @@
 .ancien #login { max-width: 420px; }
 .ancien #lock { top: 0; right: 0; bottom: 0; left: 0; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; }
 
+.ancien .fields .group label { margin-bottom: 0; }
+.ancien .fields .items textarea, .ancien .fields .addline input { margin-top: 0; }
+.ancien .fields .number input { margin: 6px 10px; }
+.ancien .items li, .ancien .number { display: -webkit-flex; display: flex; }
+.ancien .items button, .ancien .number button { -webkit-flex: none; flex: none; padding: 0; }
+.ancien .items textarea { -webkit-flex: 1; flex: 1; }
+
 /* Courses et menu */
 .ancien .addline input { margin-right: 8px; }
 .ancien .usual .btn { margin: 0 8px 8px 0; }

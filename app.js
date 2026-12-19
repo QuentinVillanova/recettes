@@ -248,6 +248,7 @@ function setLocked(on) {
 const ICONS = {
   back: '<path d="m15 5-7 7 7 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  up: '<path d="M12 19V6m-6 6 6-6 6 6"/>',
   next: '<path d="m9 5 7 7-7 7"/>',
   minus: '<path d="M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -279,7 +280,7 @@ const photoHtml = r => (r.photo
   ? `<img src="${esc(r.photo)}" alt="">`
   : `<span class="noimg">${icon('pot')}</span>`);
 const TEMPS = { chaud: 'Se sert chaud', froid: 'Se sert froid', deux: 'Se sert chaud ou froid' };
-const infos = r => [r.category, TEMPS[r.temp], ...times(r)].filter(Boolean).join(', ');
+const infos = r => [...r.categories, TEMPS[r.temp], ...times(r)].filter(Boolean).join(', ');
 const times = r => [r.prep && `Préparation ${formatMinutes(r.prep)}`, r.cook && `Cuisson ${formatMinutes(r.cook)}`].filter(Boolean);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isInstalled = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -304,8 +305,8 @@ function showList() {
 function renderResults() {
   const all = [...state.recipes.values()].sort((a, b) => a.title.localeCompare(b.title, 'fr'));
   const out = $('#results');
-  // Entrée, Plat et Dessert sont toujours proposés ; les autres types dès qu'une recette les utilise.
-  const types = [...new Set([...CATEGORIES, ...all.map(r => r.category)])].filter(c => MAIN_TYPES.includes(c) || all.some(r => r.category === c));
+  // Entrée, Plat et Dessert sont toujours proposés ; les autres étiquettes dès qu'une recette les utilise.
+  const types = [...new Set([...CATEGORIES, ...all.flatMap(r => r.categories)])].filter(c => MAIN_TYPES.includes(c) || all.some(r => r.categories.includes(c)));
   if (state.filter && state.filter !== '*fav' && !types.includes(state.filter)) state.filter = '';
   const chip = (value, label) => `<button data-act="filter" data-v="${esc(value)}" aria-pressed="${state.filter === value}">${esc(label)}</button>`;
   $('#chips').innerHTML = chip('', 'Toutes') + chip('*fav', 'Favoris')
@@ -324,22 +325,22 @@ function renderResults() {
   }
   const words = normalize(state.query).split(/\s+/).filter(Boolean);
   const shown = all.filter(r => {
-    if (state.filter === '*fav' ? !r.favorite : state.filter && r.category !== state.filter) return false;
+    if (state.filter === '*fav' ? !r.favorite : state.filter && !r.categories.includes(state.filter)) return false;
     if (state.quick && !(r.prep + r.cook > 0 && r.prep + r.cook <= 30)) return false;
     if (state.temp && r.temp !== state.temp && r.temp !== 'deux') return false;
-    const hay = normalize([r.title, r.category, ...r.ingredients].join(' '));
+    const hay = normalize([r.title, ...r.categories, ...r.ingredients].join(' '));
     return words.every(w => hay.includes(w));
   });
-  // Les recettes sont rangées par type ; un seul type choisi se passe de titre.
-  const groups = types.map(c => [c, shown.filter(r => r.category === c)]).filter(([, list]) => list.length);
+  // Les recettes sont rangées par étiquette, et figurent sous chacune des leurs ; une seule étiquette choisie se passe de titre.
+  const groups = (types.includes(state.filter) ? [state.filter] : types).map(c => [c, shown.filter(r => r.categories.includes(c))]).filter(([, list]) => list.length);
   const grid = list => `<ul class="grid">${list.map(r => `
     <li><a class="card" href="#/recette/${esc(r.id)}">
       <span class="thumb">${photoHtml(r)}${r.favorite ? `<i class="fav" title="Favori">${icon('heart')}</i>` : ''}</span>
       <strong>${esc(r.title)}</strong>
-      <small>${esc([r.category, r.prep + r.cook ? formatMinutes(r.prep + r.cook) : ''].filter(Boolean).join(', '))}</small></a></li>`).join('')}</ul>`;
+      <small>${esc([...r.categories, r.prep + r.cook ? formatMinutes(r.prep + r.cook) : ''].filter(Boolean).join(', '))}</small></a></li>`).join('')}</ul>`;
   out.innerHTML = shown.length
     ? groups.map(([c, list]) => (types.includes(state.filter) ? '' : `<h2 class="type">${esc(c)}</h2>`) + grid(list)).join('')
-    : `<div class="empty"><p>Aucune recette ne correspond. Essayez un autre mot ou un autre type.${state.quick ? ' Le filtre « 30 min max » ne montre que les recettes dont les temps sont remplis.' : ''}${state.temp ? ' Les filtres « Chaud » et « Froid » ne montrent que les recettes où c\'est précisé.' : ''}</p></div>`;
+    : `<div class="empty"><p>Aucune recette ne correspond. Essayez un autre mot ou une autre étiquette.${state.quick ? ' Le filtre « 30 min max » ne montre que les recettes dont les temps sont remplis.' : ''}${state.temp ? ' Les filtres « Chaud » et « Froid » ne montrent que les recettes où c\'est précisé.' : ''}</p></div>`;
 }
 
 /* ---------- Écran : recette ---------- */
@@ -470,8 +471,8 @@ function showForm(r) {
   formDirty = false; photoBusy = false;
   formPhoto = (r || copy)?.photo || '';
   formExtra = copy?.extra || (r ? photosOf(r.id).map(p => ({ id: p.id, photo: '' })) : []);
-  const v = r || copy || { title: '', category: '', servings: 4, prep: 0, cook: 0, ingredients: [], steps: [], notes: '', source: '' };
-  const cats = !v.category || CATEGORIES.includes(v.category) ? CATEGORIES : [...CATEGORIES, v.category];
+  const v = r || copy || { title: '', categories: [], servings: 4, prep: 0, cook: 0, ingredients: [], steps: [], notes: '', source: '' };
+  formTags = new Set(v.categories);
   view.innerHTML = `<form id="form" autocomplete="off">
     <header class="bar"><button type="button" class="btn small" data-act="cancel">Annuler</button>
       <h1 class="mid">${r ? 'Modifier' : 'Nouvelle recette'}</h1><button class="btn small primary">Enregistrer</button></header>
@@ -484,22 +485,34 @@ function showForm(r) {
         <div class="strip" id="extras"></div>
         <label class="btn" id="addextra">Ajouter une photo<input id="extra" type="file" accept="image/*" multiple></label></div>
       <label>Titre<input name="title" required maxlength="200" value="${esc(v.title)}"></label>
-      <label>Type<select name="category" required>${v.category ? '' : '<option value="" disabled selected>Choisir un type</option>'}${cats.map(c => `<option${c === v.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <div class="group" role="group" aria-labelledby="tagsTitle"><strong id="tagsTitle">Étiquettes</strong><small>Une ou plusieurs.</small>
+        <div class="chips wrap" id="tags"></div>
+        <div class="addline"><input id="newTag" maxlength="30" aria-label="Nouvelle étiquette" placeholder="Autre étiquette" enterkeyhint="done"><button type="button" class="btn" data-act="addtag">Ajouter</button></div></div>
       <label>Se sert<select name="temp">${[['', 'Non précisé'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['deux', 'Chaud ou froid']].map(([value, label]) => `<option value="${value}"${value === (v.temp || '') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+      <div class="group"><label for="servings">Portions</label>
+        <div class="number"><button type="button" data-act="portion" data-n="-1" aria-label="Moins de portions">${icon('minus')}</button>
+          <input id="servings" name="servings" type="number" inputmode="numeric" pattern="[0-9]*" min="1" max="999" step="1" required value="${v.servings}">
+          <button type="button" data-act="portion" data-n="1" aria-label="Plus de portions">${icon('plus')}</button></div></div>
       <div class="three">
-        <label>Portions<input name="servings" type="number" inputmode="numeric" min="1" max="999" required value="${v.servings}"></label>
         <label>Prép. (min)<input name="prep" type="number" inputmode="numeric" min="0" max="9999" value="${v.prep || ''}"></label>
         <label>Cuisson (min)<input name="cook" type="number" inputmode="numeric" min="0" max="9999" value="${v.cook || ''}"></label></div>
-      <label>Ingrédients<small>Un par ligne, quantité en premier. Une ligne finie par « : » devient un sous-titre.</small>
-        <textarea name="ingredients" rows="7" placeholder="250 g de farine&#10;4 œufs&#10;1/2 l de lait">${esc(v.ingredients.join('\n'))}</textarea></label>
-      <label>Étapes<small>Une par ligne.</small>
-        <textarea name="steps" rows="8" placeholder="Mélanger la farine et les œufs.&#10;Laisser reposer 30 min.">${esc(v.steps.join('\n'))}</textarea></label>
+      <div class="group" role="group" aria-labelledby="ingredientsTitle"><strong id="ingredientsTitle">Ingrédients</strong><small>Quantité en premier. Une ligne finie par « : » devient un sous-titre.</small>
+        <ul class="items" id="ingredients"></ul>
+        <button type="button" class="btn wide" data-act="addline" data-list="ingredients">Ajouter un ingrédient</button></div>
+      <div class="group" role="group" aria-labelledby="stepsTitle"><strong id="stepsTitle">Étapes</strong>
+        <ol class="items" id="steps"></ol>
+        <button type="button" class="btn wide" data-act="addline" data-list="steps">Ajouter une étape</button></div>
       <label>Notes<textarea name="notes" rows="3">${esc(v.notes)}</textarea></label>
       <label>Source<input name="source" placeholder="Lien, livre, personne" value="${esc(v.source)}"></label>
       ${r ? '<button type="button" class="btn danger wide" data-act="delete">Supprimer la recette</button>' : ''}
     </div></form>`;
   const form = $('#form');
-  form.addEventListener('input', () => { formDirty = true; });
+  renderTags();
+  setLines('ingredients', v.ingredients);
+  setLines('steps', v.steps);
+  form.addEventListener('input', e => { formDirty = true; if (e.target.matches('.items textarea')) fitLine(e.target); });
+  form.addEventListener('keydown', formKey);
+  form.addEventListener('paste', formPaste);
   form.addEventListener('submit', e => { e.preventDefault(); submitForm(form, r); });
   $('#photo').addEventListener('change', pickPhoto);
   $('#extra').addEventListener('change', pickPhoto);
@@ -507,6 +520,80 @@ function showForm(r) {
   Promise.all(formExtra.filter(p => !p.photo).map(async p => { p.photo = await loadPhoto(p).catch(() => '') || ''; }))
     .then(() => { if ($('#form') === form) renderPreview(); });
 }
+/* ----- Étiquettes, ingrédients et étapes du formulaire ----- */
+let formTags = new Set();
+function renderTags() {
+  const known = new Set([...CATEGORIES, ...[...state.recipes.values()].flatMap(r => r.categories), ...formTags]);
+  $('#tags').innerHTML = [...known].map(t => `<button type="button" data-act="tag" data-v="${esc(t)}" aria-pressed="${formTags.has(t)}">${esc(t)}</button>`).join('');
+}
+const LINES = { ingredients: ['Ingrédient', '250 g de farine'], steps: ['Étape', 'Mélanger la farine et les œufs.'] };
+// Les champs grandissent avec leur texte.
+function fitLine(box) {
+  box.style.height = 'auto';
+  box.style.height = box.scrollHeight + 2 + 'px';
+}
+function newLine(text) {
+  const li = document.createElement('li');
+  li.innerHTML = `<textarea rows="1" enterkeyhint="next"></textarea><button type="button" data-act="upline">${icon('up')}</button><button type="button" data-act="delline">${icon('close')}</button>`;
+  li.firstChild.value = text;
+  return li;
+}
+function labelLines(list) {
+  const [name, example] = LINES[list.id];
+  Array.from(list.children).forEach((li, i) => {
+    const [box, up, del] = Array.from(li.children), label = `${name} ${i + 1}`;
+    box.setAttribute('aria-label', label);
+    box.placeholder = i ? '' : example;
+    up.disabled = !i;
+    up.setAttribute('aria-label', `Monter : ${label}`);
+    del.setAttribute('aria-label', `Retirer : ${label}`);
+  });
+}
+function setLines(id, lines) {
+  const list = $('#' + id);
+  list.innerHTML = '';
+  for (const text of lines.length ? lines : ['']) list.appendChild(newLine(text));
+  labelLines(list);
+  Array.from(list.querySelectorAll('textarea')).forEach(fitLine);
+}
+const linesText = id => Array.from($('#' + id).querySelectorAll('textarea')).map(b => b.value.replace(/\s*\n\s*/g, ' ')).join('\n');
+// Ajoute des lignes après « li » (à la fin sans lui) et place le curseur dans la dernière.
+function insertLines(list, li, texts) {
+  let last = li || list.lastElementChild;
+  for (const text of texts) {
+    const added = newLine(text);
+    list.insertBefore(added, last ? last.nextSibling : null);
+    fitLine(added.firstChild);
+    last = added;
+  }
+  labelLines(list);
+  last.firstChild.focus();
+}
+// Entrée : ligne suivante, sans jamais envoyer le formulaire.
+function formKey(e) {
+  if (e.keyCode !== 13 || e.isComposing) return; // keyCode : e.key manque sous iOS 9
+  if (e.target.id === 'newTag') { e.preventDefault(); actions.addtag(); }
+  if (!e.target.matches('.items textarea')) return;
+  e.preventDefault();
+  const li = e.target.parentNode, next = li.nextElementSibling;
+  if (next && !next.firstChild.value) next.firstChild.focus();
+  else if (e.target.value.trim()) insertLines(li.parentNode, li, ['']);
+}
+// Plusieurs lignes collées d'un coup deviennent autant d'ingrédients ou d'étapes.
+function formPaste(e) {
+  if (!e.target.matches('.items textarea') || !e.clipboardData) return;
+  const box = e.target, li = box.parentNode, list = li.parentNode;
+  const lines = splitLines(e.clipboardData.getData('text'), list.id === 'steps');
+  if (lines.length < 2) return;
+  e.preventDefault();
+  const after = box.value.slice(box.selectionEnd);
+  box.value = box.value.slice(0, box.selectionStart) + lines.shift();
+  lines[lines.length - 1] += after;
+  fitLine(box);
+  insertLines(list, li, lines);
+  formDirty = true;
+}
+addEventListener('resize', () => { for (const box of Array.from(document.querySelectorAll('.items textarea'))) fitLine(box); });
 function renderPreview() {
   $('#preview').innerHTML = photoHtml({ photo: formPhoto });
   $('#nophoto').hidden = !formPhoto;
@@ -576,11 +663,13 @@ async function readLink(link) {
   if (!p) throw new Error("Pas de recette trouvée à cette adresse. Copiez plutôt le texte de la recette, puis collez-le ici.");
   return p;
 }
-const formFilled = f => !!(f.title.value || f.ingredients.value || f.steps.value);
+const formFilled = f => !!(f.title.value || linesText('ingredients').trim() || linesText('steps').trim());
 function fillForm(f, p) {
   for (const [name, value] of Object.entries({ title: p.title, servings: p.servings || 4, prep: p.prep || '', cook: p.cook || '',
-    ingredients: p.ingredients.join('\n'), steps: p.steps.join('\n'), notes: p.notes, source: p.source })) f[name].value = value;
-  if (p.category) f.category.value = p.category;
+    notes: p.notes, source: p.source })) f[name].value = value;
+  setLines('ingredients', p.ingredients);
+  setLines('steps', p.steps);
+  if (p.categories?.length) { formTags = new Set(p.categories); renderTags(); }
   formDirty = true;
 }
 async function importPhoto(form, url) {
@@ -597,11 +686,16 @@ async function importPhoto(form, url) {
 }
 async function submitForm(form, old) {
   if (photoBusy) return toast('La photo est encore en préparation.');
+  if ($('#newTag').value.trim()) actions.addtag(); // écrite, mais pas encore ajoutée
+  if (!formTags.size) {
+    $('#tags').scrollIntoView({ block: 'center' });
+    return toast('Choisissez au moins une étiquette.');
+  }
   const f = {};
   for (const el of Array.from(form.elements)) if (el.name) f[el.name] = el.value;
   const r = cleanRecipe({
-    id: old?.id || uid(), title: f.title, category: f.category, temp: f.temp, servings: f.servings, prep: f.prep, cook: f.cook,
-    ingredients: splitLines(f.ingredients), steps: splitLines(f.steps, true),
+    id: old?.id || uid(), title: f.title, categories: [...formTags], temp: f.temp, servings: f.servings, prep: f.prep, cook: f.cook,
+    ingredients: splitLines(linesText('ingredients')), steps: splitLines(linesText('steps'), true),
     notes: f.notes.trim(), source: f.source.trim(), photo: formPhoto, favorite: !!old?.favorite, updatedAt: Date.now(),
   }, uid);
   if (!r) return toast('Donnez un titre à la recette.');
@@ -790,7 +884,7 @@ function showIdea() {
 }
 function renderPicks() {
   const text = $('#pickText').value.trim(), words = normalize(text).split(/\s+/).filter(Boolean);
-  const found = [...state.recipes.values()].filter(r => words.every(w => normalize(`${r.title} ${r.category}`).includes(w)))
+  const found = [...state.recipes.values()].filter(r => words.every(w => normalize(`${r.title} ${r.categories.join(' ')}`).includes(w)))
     .sort((a, b) => a.title.localeCompare(b.title, 'fr'));
   $('#picks').innerHTML = (text ? `<button class="btn wide" data-act="picktext">Ajouter « ${esc(text)} » sans recette</button>` : '')
     + found.slice(0, 40).map(r => `<button class="btn wide" data-act="pickrecipe" data-id="${esc(r.id)}">${esc(r.title)}</button>`).join('')
@@ -1012,6 +1106,44 @@ const actions = {
     toast(lists.mode === 'shared' ? 'Ingrédients ajoutés à la liste familiale' : 'Ingrédients ajoutés à la liste de courses');
   },
   cancel() { const r = currentRecipe(); location.hash = r ? '#/recette/' + r.id : '#/'; },
+  tag(el) {
+    const t = el.dataset.v;
+    if (!formTags.delete(t)) formTags.add(t);
+    el.setAttribute('aria-pressed', formTags.has(t));
+    formDirty = true;
+  },
+  addtag() {
+    const box = $('#newTag'), text = box.value.replace(/\s+/g, ' ').trim();
+    if (!text) return box.focus();
+    const same = Array.from($('#tags').children).map(b => b.dataset.v).find(t => normalize(t) === normalize(text));
+    formTags.add(same || text[0].toUpperCase() + text.slice(1));
+    box.value = '';
+    formDirty = true;
+    renderTags();
+  },
+  portion(el) {
+    const box = $('#servings');
+    box.value = Math.min(999, Math.max(1, (Math.round(+box.value) || 0) + +el.dataset.n));
+    formDirty = true;
+  },
+  addline(el) {
+    const list = $('#' + el.dataset.list), last = list.lastElementChild;
+    if (last.firstChild.value.trim()) insertLines(list, last, ['']); else last.firstChild.focus();
+  },
+  upline(el) {
+    const li = el.parentNode, list = li.parentNode;
+    list.insertBefore(li, li.previousElementSibling);
+    labelLines(list);
+    (el.disabled ? li.firstChild : el).focus();
+    formDirty = true;
+  },
+  delline(el) {
+    const li = el.parentNode, list = li.parentNode, near = li.nextElementSibling || li.previousElementSibling;
+    if (near) list.removeChild(li); else { li.firstChild.value = ''; fitLine(li.firstChild); }
+    labelLines(list);
+    if (near) near.lastChild.focus(); // pas le champ : le clavier s'ouvrirait
+    formDirty = true;
+  },
   nophoto() { formPhoto = ''; formDirty = true; renderPreview(); },
   async delete() {
     const r = formRecipe;
@@ -1131,7 +1263,7 @@ const actions = {
         fillForm(f, p);
         importPhoto(form, p.image);
         toast(!p.steps.length ? "Le site ne donne pas les étapes : ajoutez-les avant d'enregistrer."
-          : p.category ? "Vérifiez la recette, puis enregistrez-la." : 'Vérifiez la recette, puis choisissez son type.');
+          : p.categories.length ? "Vérifiez la recette, puis enregistrez-la." : 'Vérifiez la recette, puis choisissez ses étiquettes.');
       } catch (e) {
         error.textContent = e.message;
       } finally {
@@ -1145,7 +1277,7 @@ const actions = {
     if (formFilled(f) && !confirm('Remplacer ce qui est déjà écrit ?')) return;
     closeSheet();
     fillForm(f, p);
-    toast(p.ingredients.length && p.steps.length ? 'Vérifiez la recette, puis choisissez son type.' : 'Le texte a été mal reconnu. Vérifiez bien les ingrédients et les étapes.');
+    toast(p.ingredients.length && p.steps.length ? 'Vérifiez la recette, puis choisissez ses étiquettes.' : 'Le texte a été mal reconnu. Vérifiez bien les ingrédients et les étapes.');
   },
   export: exportAll,
   sync: syncNow,
@@ -1230,7 +1362,7 @@ addEventListener('online', syncNow);
 setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
 
 const SAMPLE = {
-  title: 'Crêpes', category: 'Dessert', temp: 'chaud', servings: 4, prep: 10, cook: 20,
+  title: 'Crêpes', categories: ['Dessert'], temp: 'chaud', servings: 4, prep: 10, cook: 20,
   ingredients: ['250 g de farine', '4 œufs', '1/2 l de lait', '50 g de beurre fondu', '1 pincée de sel'],
   steps: ['Mettre la farine et le sel dans un saladier, creuser un puits et y casser les œufs.',
     'Mélanger en versant le lait petit à petit, puis ajouter le beurre fondu.',
@@ -1239,15 +1371,16 @@ const SAMPLE = {
   notes: 'Si la pâte est trop épaisse, ajoutez un peu de lait.',
 };
 
-// Les versions précédentes ignoraient « chaud ou froid », « midi ou soir » et les photos supplémentaires :
+// Les versions précédentes ignoraient « chaud ou froid », « midi ou soir », les photos supplémentaires (1), puis les étiquettes multiples (2) :
 // à la première ouverture de celle-ci, tout ce qui vient du serveur est relu une fois.
 async function upgrade(recipes, meals) {
-  if (await kv.get('format') === 2) return;
+  const format = await kv.get('format');
+  if (format === 3) return;
   for (const r of recipes) if (r.sync && !r.sync.dirty) r.sync.stale = true;
   await tx('recipes', 'readwrite', s => { for (const r of recipes) s.put(r); });
-  if (meals?.base) { meals.base = 'ancienne'; await kv.set('menu', meals); }
+  if (format !== 2 && meals?.base) { meals.base = 'ancienne'; await kv.set('menu', meals); }
   await kv.set('cursor', null);
-  await kv.set('format', 2);
+  await kv.set('format', 3);
 }
 
 (async function start() {
@@ -1257,7 +1390,11 @@ async function upgrade(recipes, meals) {
     await upgrade(recipes, meals);
     for (const key of await kv.get('have') || []) have.add(key);
     usual = await kv.get('usual') || [];
-    for (const r of recipes) { r.sync ||= { dirty: true, base: '' }; remember(r); }
+    for (const r of recipes) {
+      r.sync ||= { dirty: true, base: '' };
+      if (r.title) r.categories ||= [r.category || 'Autre']; // enregistrée avant la version 8
+      remember(r);
+    }
     lists.own = own || [];
     lists.shared = common || lists.shared;
     Object.assign(menu, meals);

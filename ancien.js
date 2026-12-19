@@ -392,7 +392,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   function mealIdeas(recipes, items, day) {
     var of = function of(cats) {
       return recipes.filter(function (r) {
-        return cats.includes(r.category);
+        return cats.some(function (c) {
+          return r.categories.includes(c);
+        });
       });
     };
     var list = of(['Plat']);
@@ -747,14 +749,19 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       }
     };
     _addSteps(r.recipeInstructions);
-    var kind = function kind(v) {
+    var kinds = function kinds(v) {
       var t = normalize(list(v).map(one).join(' '));
-      return (KINDS.find(function (_ref8) {
+      return KINDS.filter(function (_ref8) {
         var _ref9 = _slicedToArray(_ref8, 2),
           re = _ref9[1];
         return re.test(t);
-      }) || [''])[0];
+      }).map(function (_ref10) {
+        var _ref11 = _slicedToArray(_ref10, 1),
+          name = _ref11[0];
+        return name;
+      });
     };
+    var own = kinds(r.recipeCategory);
     var pictures = list(r.image).map(function (i) {
       return i && _typeof(i) === 'object' ? i.url || i.contentUrl : i;
     }).flatMap(list).filter(function (u) {
@@ -766,7 +773,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     });
     return {
       title: one(r.name).replace(/\s*[:|–-]\s*(?:la )?(?:meilleure )?recette\b.*$/i, '').slice(0, 200),
-      category: kind(r.recipeCategory) || kind(r.keywords),
+      categories: own.length ? own : kinds(r.keywords).slice(0, 1),
       servings: servings,
       prep: prep,
       cook: cook,
@@ -797,10 +804,11 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         return x.trim();
       }) : [];
     };
+    var tags = list(r.categories);
     return {
       id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : makeId(),
       title: r.title.trim(),
-      category: str(r.category) || 'Autre',
+      categories: tags.length ? _toConsumableArray(new Set(tags)) : [str(r.category) || 'Autre'],
       temp: ['chaud', 'froid', 'deux'].includes(r.temp) ? r.temp : '',
       servings: int(r.servings, 999) || 4,
       prep: int(r.prep, 9999),
@@ -832,12 +840,14 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _createClass(SyncError);
   }(_wrapNativeSuper(Error));
   var recipeData = function recipeData(r) {
+    var _r$categories;
     return JSON.stringify(r.photoOf ? {
       photoOf: r.photoOf,
       at: r.at
     } : {
       title: r.title,
-      category: r.category,
+      categories: r.categories,
+      category: (_r$categories = r.categories) === null || _r$categories === void 0 ? void 0 : _r$categories[0],
       temp: r.temp || undefined,
       servings: r.servings,
       prep: r.prep,
@@ -885,25 +895,25 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }
     return out;
   }
-  function createSync(_ref10) {
-    var config = _ref10.config,
-      http = _ref10.http,
-      records = _ref10.records,
-      save = _ref10.save,
-      kv = _ref10.kv,
-      makeId = _ref10.makeId,
-      _ref10$loadPhoto = _ref10.loadPhoto,
-      loadPhoto = _ref10$loadPhoto === void 0 ? function (r) {
+  function createSync(_ref12) {
+    var config = _ref12.config,
+      http = _ref12.http,
+      records = _ref12.records,
+      save = _ref12.save,
+      kv = _ref12.kv,
+      makeId = _ref12.makeId,
+      _ref12$loadPhoto = _ref12.loadPhoto,
+      loadPhoto = _ref12$loadPhoto === void 0 ? function (r) {
         return r.photo;
-      } : _ref10$loadPhoto,
-      _ref10$lists = _ref10.lists,
-      lists = _ref10$lists === void 0 ? [] : _ref10$lists,
-      _ref10$onChange = _ref10.onChange,
-      onChange = _ref10$onChange === void 0 ? function () {} : _ref10$onChange,
-      _ref10$onConflict = _ref10.onConflict,
-      onConflict = _ref10$onConflict === void 0 ? function () {} : _ref10$onConflict,
-      _ref10$pageSize = _ref10.pageSize,
-      pageSize = _ref10$pageSize === void 0 ? 300 : _ref10$pageSize;
+      } : _ref12$loadPhoto,
+      _ref12$lists = _ref12.lists,
+      lists = _ref12$lists === void 0 ? [] : _ref12$lists,
+      _ref12$onChange = _ref12.onChange,
+      onChange = _ref12$onChange === void 0 ? function () {} : _ref12$onChange,
+      _ref12$onConflict = _ref12.onConflict,
+      onConflict = _ref12$onConflict === void 0 ? function () {} : _ref12$onConflict,
+      _ref12$pageSize = _ref12.pageSize,
+      pageSize = _ref12$pageSize === void 0 ? 300 : _ref12$pageSize;
     var auth = null,
       token = '',
       tokenEnd = 0,
@@ -1209,9 +1219,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               r = _context8.sent;
               return _context8.abrupt("return", r.body.filter(function (x) {
                 return x.found;
-              }).map(function (_ref11) {
+              }).map(function (_ref13) {
                 var _found$fields$deleted, _found$fields$data, _found$fields$photo;
-                var found = _ref11.found;
+                var found = _ref13.found;
                 return {
                   id: idOf(found),
                   base: found.updateTime,
@@ -2161,20 +2171,20 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       return page.ops.push("BT /F".concat(bold ? 2 : 1, " ").concat(size, " Tf ").concat(color, " rg ").concat(x.toFixed(2), " ").concat(y.toFixed(2), " Td ").concat(pdfString(s), " Tj ET"));
     };
     var block = function block(text) {
-      var _ref12 = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {},
-        _ref12$x = _ref12.x,
-        x = _ref12$x === void 0 ? M : _ref12$x,
-        _ref12$size = _ref12.size,
-        size = _ref12$size === void 0 ? 11 : _ref12$size,
-        _ref12$bold = _ref12.bold,
-        bold = _ref12$bold === void 0 ? false : _ref12$bold,
-        _ref12$color = _ref12.color,
-        color = _ref12$color === void 0 ? INK : _ref12$color,
-        _ref12$lead = _ref12.lead,
-        lead = _ref12$lead === void 0 ? 1.45 : _ref12$lead,
-        _ref12$width = _ref12.width,
-        width = _ref12$width === void 0 ? W - M - x : _ref12$width,
-        link = _ref12.link;
+      var _ref14 = arguments.length > 1 && arguments[1] !== undefined ? arguments[1] : {},
+        _ref14$x = _ref14.x,
+        x = _ref14$x === void 0 ? M : _ref14$x,
+        _ref14$size = _ref14.size,
+        size = _ref14$size === void 0 ? 11 : _ref14$size,
+        _ref14$bold = _ref14.bold,
+        bold = _ref14$bold === void 0 ? false : _ref14$bold,
+        _ref14$color = _ref14.color,
+        color = _ref14$color === void 0 ? INK : _ref14$color,
+        _ref14$lead = _ref14.lead,
+        lead = _ref14$lead === void 0 ? 1.45 : _ref14$lead,
+        _ref14$width = _ref14.width,
+        width = _ref14$width === void 0 ? W - M - x : _ref14$width,
+        link = _ref14.link;
       var _iterator13 = _createForOfIteratorHelper(pdfWrap(text, size, bold, width)),
         _step13;
       try {
@@ -2715,19 +2725,19 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function _emptyTrash() {
     _emptyTrash = _asyncToGenerator(_regeneratorRuntime().mark(function _callee57() {
-      var _iterator21, _step21, r, _i8, _arr3, p, owner;
+      var _iterator23, _step23, r, _i9, _arr3, p, owner;
       return _regeneratorRuntime().wrap(function _callee57$(_context57) {
         while (1) switch (_context57.prev = _context57.next) {
           case 0:
-            _iterator21 = _createForOfIteratorHelper(trashed());
+            _iterator23 = _createForOfIteratorHelper(trashed());
             _context57.prev = 1;
-            _iterator21.s();
+            _iterator23.s();
           case 3:
-            if ((_step21 = _iterator21.n()).done) {
+            if ((_step23 = _iterator23.n()).done) {
               _context57.next = 10;
               break;
             }
-            r = _step21.value;
+            r = _step23.value;
             if (!(Date.now() - r.deletedAt > TRASH_DAYS * 86400000)) {
               _context57.next = 8;
               break;
@@ -2743,19 +2753,19 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 12:
             _context57.prev = 12;
             _context57.t0 = _context57["catch"](1);
-            _iterator21.e(_context57.t0);
+            _iterator23.e(_context57.t0);
           case 15:
             _context57.prev = 15;
-            _iterator21.f();
+            _iterator23.f();
             return _context57.finish(15);
           case 18:
-            _i8 = 0, _arr3 = _toConsumableArray(state.records.values());
+            _i9 = 0, _arr3 = _toConsumableArray(state.records.values());
           case 19:
-            if (!(_i8 < _arr3.length)) {
+            if (!(_i9 < _arr3.length)) {
               _context57.next = 28;
               break;
             }
-            p = _arr3[_i8];
+            p = _arr3[_i9];
             owner = p.photoOf && state.records.get(p.photoOf);
             if (!(owner && owner.deleted && !owner.title)) {
               _context57.next = 25;
@@ -2764,7 +2774,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             _context57.next = 25;
             return persist(tombstone(p));
           case 25:
-            _i8++;
+            _i9++;
             _context57.next = 19;
             break;
           case 28:
@@ -2916,7 +2926,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   function showLogin() {
     view.innerHTML = "<form id=\"login\" class=\"empty\">".concat(icon('pot'), "<h1>Recettes de famille</h1>\n    <p>Entrez le mot de passe familial. Il ne sera demand\xE9 qu'une fois sur cet appareil.</p>\n    ").concat(isIOS && !isInstalled() ? "<p class=\"hint\"><strong>Installez d'abord l'application.</strong> Dans Safari, touchez Partager,\n      puis \xAB Sur l'\xE9cran d'accueil \xBB, et ouvrez-la depuis son ic\xF4ne.</p>" : '', "\n    <input class=\"sr\" type=\"text\" autocomplete=\"username\" value=\"").concat(esc(CONFIG.email), "\" readonly tabindex=\"-1\" aria-hidden=\"true\">\n    <input id=\"password\" type=\"password\" autocomplete=\"current-password\" required aria-label=\"Mot de passe familial\" placeholder=\"Mot de passe familial\">\n    <p id=\"loginError\" class=\"error\" role=\"alert\"></p>\n    <button class=\"btn primary wide\">Entrer</button></form>");
     $('#login').addEventListener('submit', function () {
-      var _ref13 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee17(e) {
+      var _ref15 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee17(e) {
         var _navigator$storage, _navigator$storage$pe;
         return _regeneratorRuntime().wrap(function _callee17$(_context17) {
           while (1) switch (_context17.prev = _context17.next) {
@@ -2940,7 +2950,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         }, _callee17);
       }));
       return function (_x22) {
-        return _ref13.apply(this, arguments);
+        return _ref15.apply(this, arguments);
       };
     }());
   }
@@ -3000,7 +3010,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }
     el.innerHTML = "<form class=\"empty\">".concat(icon('lock'), "<h2>Application verrouill\xE9e</h2>\n    <button type=\"button\" class=\"btn primary wide\" data-act=\"unlock\">D\xE9verrouiller</button>\n    <details><summary>Utiliser le mot de passe familial</summary>\n      <input type=\"password\" autocomplete=\"current-password\" required aria-label=\"Mot de passe familial\">\n      <button class=\"btn wide\">Entrer</button></details>\n    <p class=\"error\" role=\"alert\"></p></form>");
     $('form', el).addEventListener('submit', function () {
-      var _ref14 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee18(e) {
+      var _ref16 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee18(e) {
         return _regeneratorRuntime().wrap(function _callee18$(_context18) {
           while (1) switch (_context18.prev = _context18.next) {
             case 0:
@@ -3022,7 +3032,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         }, _callee18);
       }));
       return function (_x26) {
-        return _ref14.apply(this, arguments);
+        return _ref16.apply(this, arguments);
       };
     }());
     $('button', el).focus();
@@ -3030,6 +3040,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   var ICONS = {
     back: '<path d="m15 5-7 7 7 7"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    up: '<path d="M12 19V6m-6 6 6-6 6 6"/>',
     next: '<path d="m9 5 7 7-7 7"/>',
     minus: '<path d="M5 12h14"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -3073,7 +3084,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     deux: 'Se sert chaud ou froid'
   };
   var infos = function infos(r) {
-    return [r.category, TEMPS[r.temp]].concat(_toConsumableArray(times(r))).filter(Boolean).join(', ');
+    return [].concat(_toConsumableArray(r.categories), [TEMPS[r.temp]], _toConsumableArray(times(r))).filter(Boolean).join(', ');
   };
   var times = function times(r) {
     return [r.prep && "Pr\xE9paration ".concat(formatMinutes(r.prep)), r.cook && "Cuisson ".concat(formatMinutes(r.cook))].filter(Boolean);
@@ -3097,11 +3108,11 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       return a.title.localeCompare(b.title, 'fr');
     });
     var out = $('#results');
-    var types = _toConsumableArray(new Set([].concat(CATEGORIES, _toConsumableArray(all.map(function (r) {
-      return r.category;
+    var types = _toConsumableArray(new Set([].concat(CATEGORIES, _toConsumableArray(all.flatMap(function (r) {
+      return r.categories;
     }))))).filter(function (c) {
       return MAIN_TYPES.includes(c) || all.some(function (r) {
-        return r.category === c;
+        return r.categories.includes(c);
       });
     });
     if (state.filter && state.filter !== '*fav' && !types.includes(state.filter)) state.filter = '';
@@ -3123,34 +3134,34 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }
     var words = normalize(state.query).split(/\s+/).filter(Boolean);
     var shown = all.filter(function (r) {
-      if (state.filter === '*fav' ? !r.favorite : state.filter && r.category !== state.filter) return false;
+      if (state.filter === '*fav' ? !r.favorite : state.filter && !r.categories.includes(state.filter)) return false;
       if (state.quick && !(r.prep + r.cook > 0 && r.prep + r.cook <= 30)) return false;
       if (state.temp && r.temp !== state.temp && r.temp !== 'deux') return false;
-      var hay = normalize([r.title, r.category].concat(_toConsumableArray(r.ingredients)).join(' '));
+      var hay = normalize([r.title].concat(_toConsumableArray(r.categories), _toConsumableArray(r.ingredients)).join(' '));
       return words.every(function (w) {
         return hay.includes(w);
       });
     });
-    var groups = types.map(function (c) {
+    var groups = (types.includes(state.filter) ? [state.filter] : types).map(function (c) {
       return [c, shown.filter(function (r) {
-        return r.category === c;
+        return r.categories.includes(c);
       })];
-    }).filter(function (_ref15) {
-      var _ref16 = _slicedToArray(_ref15, 2),
-        list = _ref16[1];
+    }).filter(function (_ref17) {
+      var _ref18 = _slicedToArray(_ref17, 2),
+        list = _ref18[1];
       return list.length;
     });
     var grid = function grid(list) {
       return "<ul class=\"grid\">".concat(list.map(function (r) {
-        return "\n    <li><a class=\"card\" href=\"#/recette/".concat(esc(r.id), "\">\n      <span class=\"thumb\">").concat(photoHtml(r)).concat(r.favorite ? "<i class=\"fav\" title=\"Favori\">".concat(icon('heart'), "</i>") : '', "</span>\n      <strong>").concat(esc(r.title), "</strong>\n      <small>").concat(esc([r.category, r.prep + r.cook ? formatMinutes(r.prep + r.cook) : ''].filter(Boolean).join(', ')), "</small></a></li>");
+        return "\n    <li><a class=\"card\" href=\"#/recette/".concat(esc(r.id), "\">\n      <span class=\"thumb\">").concat(photoHtml(r)).concat(r.favorite ? "<i class=\"fav\" title=\"Favori\">".concat(icon('heart'), "</i>") : '', "</span>\n      <strong>").concat(esc(r.title), "</strong>\n      <small>").concat(esc([].concat(_toConsumableArray(r.categories), [r.prep + r.cook ? formatMinutes(r.prep + r.cook) : '']).filter(Boolean).join(', ')), "</small></a></li>");
       }).join(''), "</ul>");
     };
-    out.innerHTML = shown.length ? groups.map(function (_ref17) {
-      var _ref18 = _slicedToArray(_ref17, 2),
-        c = _ref18[0],
-        list = _ref18[1];
+    out.innerHTML = shown.length ? groups.map(function (_ref19) {
+      var _ref20 = _slicedToArray(_ref19, 2),
+        c = _ref20[0],
+        list = _ref20[1];
       return (types.includes(state.filter) ? '' : "<h2 class=\"type\">".concat(esc(c), "</h2>")) + grid(list);
-    }).join('') : "<div class=\"empty\"><p>Aucune recette ne correspond. Essayez un autre mot ou un autre type.".concat(state.quick ? ' Le filtre « 30 min max » ne montre que les recettes dont les temps sont remplis.' : '').concat(state.temp ? ' Les filtres « Chaud » et « Froid » ne montrent que les recettes où c\'est précisé.' : '', "</p></div>");
+    }).join('') : "<div class=\"empty\"><p>Aucune recette ne correspond. Essayez un autre mot ou une autre \xE9tiquette.".concat(state.quick ? ' Le filtre « 30 min max » ne montre que les recettes dont les temps sont remplis.' : '').concat(state.temp ? ' Les filtres « Chaud » et « Froid » ne montrent que les recettes où c\'est précisé.' : '', "</p></div>");
   }
   var servingsOf = function servingsOf(r) {
     return state.servings[r.id] || r.servings;
@@ -3323,12 +3334,12 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _openShare.apply(this, arguments);
   }
   function _openShare() {
-    _openShare = _asyncToGenerator(_regeneratorRuntime().mark(function _callee62(_ref19) {
+    _openShare = _asyncToGenerator(_regeneratorRuntime().mark(function _callee62(_ref21) {
       var title, note, text, make, el, button, _navigator$canShare2, _navigator2, file;
       return _regeneratorRuntime().wrap(function _callee62$(_context62) {
         while (1) switch (_context62.prev = _context62.next) {
           case 0:
-            title = _ref19.title, note = _ref19.note, text = _ref19.text, make = _ref19.make;
+            title = _ref21.title, note = _ref21.note, text = _ref21.text, make = _ref21.make;
             el = $('#sheet');
             shareFile = null;
             shareText = text;
@@ -3395,13 +3406,13 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   var formExtra = [];
   var draft = null;
   function showForm(r) {
-    var _ref20;
+    var _ref22;
     var copy = r ? null : draft;
     draft = null;
     formRecipe = r || null;
     formDirty = false;
     photoBusy = false;
-    formPhoto = ((_ref20 = r || copy) === null || _ref20 === void 0 ? void 0 : _ref20.photo) || '';
+    formPhoto = ((_ref22 = r || copy) === null || _ref22 === void 0 ? void 0 : _ref22.photo) || '';
     formExtra = (copy === null || copy === void 0 ? void 0 : copy.extra) || (r ? photosOf(r.id).map(function (p) {
       return {
         id: p.id,
@@ -3410,7 +3421,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     }) : []);
     var v = r || copy || {
       title: '',
-      category: '',
+      categories: [],
       servings: 4,
       prep: 0,
       cook: 0,
@@ -3419,19 +3430,23 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       notes: '',
       source: ''
     };
-    var cats = !v.category || CATEGORIES.includes(v.category) ? CATEGORIES : [].concat(CATEGORIES, [v.category]);
-    view.innerHTML = "<form id=\"form\" autocomplete=\"off\">\n    <header class=\"bar\"><button type=\"button\" class=\"btn small\" data-act=\"cancel\">Annuler</button>\n      <h1 class=\"mid\">".concat(r ? 'Modifier' : 'Nouvelle recette', "</h1><button class=\"btn small primary\">Enregistrer</button></header>\n    <div class=\"fields\">\n      ").concat(r || copy ? '' : '<button type="button" class="btn wide" data-act="paste">Importer depuis un lien ou un texte</button>', "\n      <div class=\"photo\"><div id=\"preview\"></div>\n        <label class=\"btn\">Choisir une photo<input id=\"photo\" type=\"file\" accept=\"image/*\"></label>\n        <button type=\"button\" class=\"btn\" data-act=\"nophoto\" id=\"nophoto\">Retirer</button></div>\n      <div class=\"extras\"><strong>Autres photos</strong><small>Une fiche manuscrite ou les \xE9tapes, par exemple. ").concat(EXTRA_MAX, " au plus.</small>\n        <div class=\"strip\" id=\"extras\"></div>\n        <label class=\"btn\" id=\"addextra\">Ajouter une photo<input id=\"extra\" type=\"file\" accept=\"image/*\" multiple></label></div>\n      <label>Titre<input name=\"title\" required maxlength=\"200\" value=\"").concat(esc(v.title), "\"></label>\n      <label>Type<select name=\"category\" required>").concat(v.category ? '' : '<option value="" disabled selected>Choisir un type</option>').concat(cats.map(function (c) {
-      return "<option".concat(c === v.category ? ' selected' : '', ">").concat(esc(c), "</option>");
-    }).join(''), "</select></label>\n      <label>Se sert<select name=\"temp\">").concat([['', 'Non précisé'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['deux', 'Chaud ou froid']].map(function (_ref21) {
-      var _ref22 = _slicedToArray(_ref21, 2),
-        value = _ref22[0],
-        label = _ref22[1];
+    formTags = new Set(v.categories);
+    view.innerHTML = "<form id=\"form\" autocomplete=\"off\">\n    <header class=\"bar\"><button type=\"button\" class=\"btn small\" data-act=\"cancel\">Annuler</button>\n      <h1 class=\"mid\">".concat(r ? 'Modifier' : 'Nouvelle recette', "</h1><button class=\"btn small primary\">Enregistrer</button></header>\n    <div class=\"fields\">\n      ").concat(r || copy ? '' : '<button type="button" class="btn wide" data-act="paste">Importer depuis un lien ou un texte</button>', "\n      <div class=\"photo\"><div id=\"preview\"></div>\n        <label class=\"btn\">Choisir une photo<input id=\"photo\" type=\"file\" accept=\"image/*\"></label>\n        <button type=\"button\" class=\"btn\" data-act=\"nophoto\" id=\"nophoto\">Retirer</button></div>\n      <div class=\"extras\"><strong>Autres photos</strong><small>Une fiche manuscrite ou les \xE9tapes, par exemple. ").concat(EXTRA_MAX, " au plus.</small>\n        <div class=\"strip\" id=\"extras\"></div>\n        <label class=\"btn\" id=\"addextra\">Ajouter une photo<input id=\"extra\" type=\"file\" accept=\"image/*\" multiple></label></div>\n      <label>Titre<input name=\"title\" required maxlength=\"200\" value=\"").concat(esc(v.title), "\"></label>\n      <div class=\"group\" role=\"group\" aria-labelledby=\"tagsTitle\"><strong id=\"tagsTitle\">\xC9tiquettes</strong><small>Une ou plusieurs.</small>\n        <div class=\"chips wrap\" id=\"tags\"></div>\n        <div class=\"addline\"><input id=\"newTag\" maxlength=\"30\" aria-label=\"Nouvelle \xE9tiquette\" placeholder=\"Autre \xE9tiquette\" enterkeyhint=\"done\"><button type=\"button\" class=\"btn\" data-act=\"addtag\">Ajouter</button></div></div>\n      <label>Se sert<select name=\"temp\">").concat([['', 'Non précisé'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['deux', 'Chaud ou froid']].map(function (_ref23) {
+      var _ref24 = _slicedToArray(_ref23, 2),
+        value = _ref24[0],
+        label = _ref24[1];
       return "<option value=\"".concat(value, "\"").concat(value === (v.temp || '') ? ' selected' : '', ">").concat(label, "</option>");
-    }).join(''), "</select></label>\n      <div class=\"three\">\n        <label>Portions<input name=\"servings\" type=\"number\" inputmode=\"numeric\" min=\"1\" max=\"999\" required value=\"").concat(v.servings, "\"></label>\n        <label>Pr\xE9p. (min)<input name=\"prep\" type=\"number\" inputmode=\"numeric\" min=\"0\" max=\"9999\" value=\"").concat(v.prep || '', "\"></label>\n        <label>Cuisson (min)<input name=\"cook\" type=\"number\" inputmode=\"numeric\" min=\"0\" max=\"9999\" value=\"").concat(v.cook || '', "\"></label></div>\n      <label>Ingr\xE9dients<small>Un par ligne, quantit\xE9 en premier. Une ligne finie par \xAB : \xBB devient un sous-titre.</small>\n        <textarea name=\"ingredients\" rows=\"7\" placeholder=\"250 g de farine&#10;4 \u0153ufs&#10;1/2 l de lait\">").concat(esc(v.ingredients.join('\n')), "</textarea></label>\n      <label>\xC9tapes<small>Une par ligne.</small>\n        <textarea name=\"steps\" rows=\"8\" placeholder=\"M\xE9langer la farine et les \u0153ufs.&#10;Laisser reposer 30 min.\">").concat(esc(v.steps.join('\n')), "</textarea></label>\n      <label>Notes<textarea name=\"notes\" rows=\"3\">").concat(esc(v.notes), "</textarea></label>\n      <label>Source<input name=\"source\" placeholder=\"Lien, livre, personne\" value=\"").concat(esc(v.source), "\"></label>\n      ").concat(r ? '<button type="button" class="btn danger wide" data-act="delete">Supprimer la recette</button>' : '', "\n    </div></form>");
+    }).join(''), "</select></label>\n      <div class=\"group\"><label for=\"servings\">Portions</label>\n        <div class=\"number\"><button type=\"button\" data-act=\"portion\" data-n=\"-1\" aria-label=\"Moins de portions\">").concat(icon('minus'), "</button>\n          <input id=\"servings\" name=\"servings\" type=\"number\" inputmode=\"numeric\" pattern=\"[0-9]*\" min=\"1\" max=\"999\" step=\"1\" required value=\"").concat(v.servings, "\">\n          <button type=\"button\" data-act=\"portion\" data-n=\"1\" aria-label=\"Plus de portions\">").concat(icon('plus'), "</button></div></div>\n      <div class=\"three\">\n        <label>Pr\xE9p. (min)<input name=\"prep\" type=\"number\" inputmode=\"numeric\" min=\"0\" max=\"9999\" value=\"").concat(v.prep || '', "\"></label>\n        <label>Cuisson (min)<input name=\"cook\" type=\"number\" inputmode=\"numeric\" min=\"0\" max=\"9999\" value=\"").concat(v.cook || '', "\"></label></div>\n      <div class=\"group\" role=\"group\" aria-labelledby=\"ingredientsTitle\"><strong id=\"ingredientsTitle\">Ingr\xE9dients</strong><small>Quantit\xE9 en premier. Une ligne finie par \xAB : \xBB devient un sous-titre.</small>\n        <ul class=\"items\" id=\"ingredients\"></ul>\n        <button type=\"button\" class=\"btn wide\" data-act=\"addline\" data-list=\"ingredients\">Ajouter un ingr\xE9dient</button></div>\n      <div class=\"group\" role=\"group\" aria-labelledby=\"stepsTitle\"><strong id=\"stepsTitle\">\xC9tapes</strong>\n        <ol class=\"items\" id=\"steps\"></ol>\n        <button type=\"button\" class=\"btn wide\" data-act=\"addline\" data-list=\"steps\">Ajouter une \xE9tape</button></div>\n      <label>Notes<textarea name=\"notes\" rows=\"3\">").concat(esc(v.notes), "</textarea></label>\n      <label>Source<input name=\"source\" placeholder=\"Lien, livre, personne\" value=\"").concat(esc(v.source), "\"></label>\n      ").concat(r ? '<button type="button" class="btn danger wide" data-act="delete">Supprimer la recette</button>' : '', "\n    </div></form>");
     var form = $('#form');
-    form.addEventListener('input', function () {
+    renderTags();
+    setLines('ingredients', v.ingredients);
+    setLines('steps', v.steps);
+    form.addEventListener('input', function (e) {
       formDirty = true;
+      if (e.target.matches('.items textarea')) fitLine(e.target);
     });
+    form.addEventListener('keydown', formKey);
+    form.addEventListener('paste', formPaste);
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       submitForm(form, r);
@@ -3442,7 +3457,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     Promise.all(formExtra.filter(function (p) {
       return !p.photo;
     }).map(function () {
-      var _ref23 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee19(p) {
+      var _ref25 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee19(p) {
         return _regeneratorRuntime().wrap(function _callee19$(_context19) {
           while (1) switch (_context19.prev = _context19.next) {
             case 0:
@@ -3466,12 +3481,129 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         }, _callee19);
       }));
       return function (_x31) {
-        return _ref23.apply(this, arguments);
+        return _ref25.apply(this, arguments);
       };
     }())).then(function () {
       if ($('#form') === form) renderPreview();
     });
   }
+  var formTags = new Set();
+  function renderTags() {
+    var known = new Set([].concat(CATEGORIES, _toConsumableArray(_toConsumableArray(state.recipes.values()).flatMap(function (r) {
+      return r.categories;
+    })), _toConsumableArray(formTags)));
+    $('#tags').innerHTML = _toConsumableArray(known).map(function (t) {
+      return "<button type=\"button\" data-act=\"tag\" data-v=\"".concat(esc(t), "\" aria-pressed=\"").concat(formTags.has(t), "\">").concat(esc(t), "</button>");
+    }).join('');
+  }
+  var LINES = {
+    ingredients: ['Ingrédient', '250 g de farine'],
+    steps: ['Étape', 'Mélanger la farine et les œufs.']
+  };
+  function fitLine(box) {
+    box.style.height = 'auto';
+    box.style.height = box.scrollHeight + 2 + 'px';
+  }
+  function newLine(text) {
+    var li = document.createElement('li');
+    li.innerHTML = "<textarea rows=\"1\" enterkeyhint=\"next\"></textarea><button type=\"button\" data-act=\"upline\">".concat(icon('up'), "</button><button type=\"button\" data-act=\"delline\">").concat(icon('close'), "</button>");
+    li.firstChild.value = text;
+    return li;
+  }
+  function labelLines(list) {
+    var _LINES$list$id = _slicedToArray(LINES[list.id], 2),
+      name = _LINES$list$id[0],
+      example = _LINES$list$id[1];
+    Array.from(list.children).forEach(function (li, i) {
+      var _Array$from2 = Array.from(li.children),
+        _Array$from3 = _slicedToArray(_Array$from2, 3),
+        box = _Array$from3[0],
+        up = _Array$from3[1],
+        del = _Array$from3[2],
+        label = "".concat(name, " ").concat(i + 1);
+      box.setAttribute('aria-label', label);
+      box.placeholder = i ? '' : example;
+      up.disabled = !i;
+      up.setAttribute('aria-label', "Monter : ".concat(label));
+      del.setAttribute('aria-label', "Retirer : ".concat(label));
+    });
+  }
+  function setLines(id, lines) {
+    var list = $('#' + id);
+    list.innerHTML = '';
+    var _iterator15 = _createForOfIteratorHelper(lines.length ? lines : ['']),
+      _step15;
+    try {
+      for (_iterator15.s(); !(_step15 = _iterator15.n()).done;) {
+        var text = _step15.value;
+        list.appendChild(newLine(text));
+      }
+    } catch (err) {
+      _iterator15.e(err);
+    } finally {
+      _iterator15.f();
+    }
+    labelLines(list);
+    Array.from(list.querySelectorAll('textarea')).forEach(fitLine);
+  }
+  var linesText = function linesText(id) {
+    return Array.from($('#' + id).querySelectorAll('textarea')).map(function (b) {
+      return b.value.replace(/\s*\n\s*/g, ' ');
+    }).join('\n');
+  };
+  function insertLines(list, li, texts) {
+    var last = li || list.lastElementChild;
+    var _iterator16 = _createForOfIteratorHelper(texts),
+      _step16;
+    try {
+      for (_iterator16.s(); !(_step16 = _iterator16.n()).done;) {
+        var text = _step16.value;
+        var added = newLine(text);
+        list.insertBefore(added, last ? last.nextSibling : null);
+        fitLine(added.firstChild);
+        last = added;
+      }
+    } catch (err) {
+      _iterator16.e(err);
+    } finally {
+      _iterator16.f();
+    }
+    labelLines(list);
+    last.firstChild.focus();
+  }
+  function formKey(e) {
+    if (e.keyCode !== 13 || e.isComposing) return;
+    if (e.target.id === 'newTag') {
+      e.preventDefault();
+      actions.addtag();
+    }
+    if (!e.target.matches('.items textarea')) return;
+    e.preventDefault();
+    var li = e.target.parentNode,
+      next = li.nextElementSibling;
+    if (next && !next.firstChild.value) next.firstChild.focus();else if (e.target.value.trim()) insertLines(li.parentNode, li, ['']);
+  }
+  function formPaste(e) {
+    if (!e.target.matches('.items textarea') || !e.clipboardData) return;
+    var box = e.target,
+      li = box.parentNode,
+      list = li.parentNode;
+    var lines = splitLines(e.clipboardData.getData('text'), list.id === 'steps');
+    if (lines.length < 2) return;
+    e.preventDefault();
+    var after = box.value.slice(box.selectionEnd);
+    box.value = box.value.slice(0, box.selectionStart) + lines.shift();
+    lines[lines.length - 1] += after;
+    fitLine(box);
+    insertLines(list, li, lines);
+    formDirty = true;
+  }
+  addEventListener('resize', function () {
+    for (var _i7 = 0, _Array$from4 = Array.from(document.querySelectorAll('.items textarea')); _i7 < _Array$from4.length; _i7++) {
+      var box = _Array$from4[_i7];
+      fitLine(box);
+    }
+  });
   function renderPreview() {
     $('#preview').innerHTML = photoHtml({
       photo: formPhoto
@@ -3547,7 +3679,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function _pickPhoto() {
     _pickPhoto = _asyncToGenerator(_regeneratorRuntime().mark(function _callee64(e) {
-      var extra, files, form, room, _iterator22, _step22, file, url, photo;
+      var extra, files, form, room, _iterator24, _step24, file, url, photo;
       return _regeneratorRuntime().wrap(function _callee64$(_context64) {
         while (1) switch (_context64.prev = _context64.next) {
           case 0:
@@ -3570,15 +3702,15 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             if (files.length > room) toast("".concat(EXTRA_MAX, " autres photos au plus : les derni\xE8res n'ont pas \xE9t\xE9 ajout\xE9es."));
             files = files.slice(0, room);
             photoBusy = true;
-            _iterator22 = _createForOfIteratorHelper(files);
+            _iterator24 = _createForOfIteratorHelper(files);
             _context64.prev = 12;
-            _iterator22.s();
+            _iterator24.s();
           case 14:
-            if ((_step22 = _iterator22.n()).done) {
+            if ((_step24 = _iterator24.n()).done) {
               _context64.next = 47;
               break;
             }
-            file = _step22.value;
+            file = _step24.value;
             url = URL.createObjectURL(file);
             _context64.prev = 17;
             _context64.t0 = encodePhoto;
@@ -3632,10 +3764,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 49:
             _context64.prev = 49;
             _context64.t6 = _context64["catch"](12);
-            _iterator22.e(_context64.t6);
+            _iterator24.e(_context64.t6);
           case 52:
             _context64.prev = 52;
-            _iterator22.f();
+            _iterator24.f();
             return _context64.finish(52);
           case 55:
             if ($('#form') === form) photoBusy = false;
@@ -3701,25 +3833,29 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     return _readLink.apply(this, arguments);
   }
   var formFilled = function formFilled(f) {
-    return !!(f.title.value || f.ingredients.value || f.steps.value);
+    return !!(f.title.value || linesText('ingredients').trim() || linesText('steps').trim());
   };
   function fillForm(f, p) {
-    for (var _i7 = 0, _Object$entries2 = Object.entries({
+    var _p$categories;
+    for (var _i8 = 0, _Object$entries2 = Object.entries({
         title: p.title,
         servings: p.servings || 4,
         prep: p.prep || '',
         cook: p.cook || '',
-        ingredients: p.ingredients.join('\n'),
-        steps: p.steps.join('\n'),
         notes: p.notes,
         source: p.source
-      }); _i7 < _Object$entries2.length; _i7++) {
-      var _Object$entries2$_i = _slicedToArray(_Object$entries2[_i7], 2),
+      }); _i8 < _Object$entries2.length; _i8++) {
+      var _Object$entries2$_i = _slicedToArray(_Object$entries2[_i8], 2),
         name = _Object$entries2$_i[0],
         value = _Object$entries2$_i[1];
       f[name].value = value;
     }
-    if (p.category) f.category.value = p.category;
+    setLines('ingredients', p.ingredients);
+    setLines('steps', p.steps);
+    if ((_p$categories = p.categories) !== null && _p$categories !== void 0 && _p$categories.length) {
+      formTags = new Set(p.categories);
+      renderTags();
+    }
     formDirty = true;
   }
   function importPhoto(_x35, _x36) {
@@ -3778,7 +3914,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function _submitForm() {
     _submitForm = _asyncToGenerator(_regeneratorRuntime().mark(function _callee67(form, old) {
-      var f, _i9, _Array$from2, el, r, extra, kept, _iterator23, _step23, p, _iterator24, _step24, _step24$value, i, _p2, id;
+      var f, _i10, _Array$from5, el, r, extra, kept, _iterator25, _step25, p, _iterator26, _step26, _step26$value, i, _p2, id;
       return _regeneratorRuntime().wrap(function _callee67$(_context67) {
         while (1) switch (_context67.prev = _context67.next) {
           case 0:
@@ -3788,21 +3924,31 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             }
             return _context67.abrupt("return", toast('La photo est encore en préparation.'));
           case 2:
+            if ($('#newTag').value.trim()) actions.addtag();
+            if (formTags.size) {
+              _context67.next = 6;
+              break;
+            }
+            $('#tags').scrollIntoView({
+              block: 'center'
+            });
+            return _context67.abrupt("return", toast('Choisissez au moins une étiquette.'));
+          case 6:
             f = {};
-            for (_i9 = 0, _Array$from2 = Array.from(form.elements); _i9 < _Array$from2.length; _i9++) {
-              el = _Array$from2[_i9];
+            for (_i10 = 0, _Array$from5 = Array.from(form.elements); _i10 < _Array$from5.length; _i10++) {
+              el = _Array$from5[_i10];
               if (el.name) f[el.name] = el.value;
             }
             r = cleanRecipe({
               id: (old === null || old === void 0 ? void 0 : old.id) || uid(),
               title: f.title,
-              category: f.category,
+              categories: _toConsumableArray(formTags),
               temp: f.temp,
               servings: f.servings,
               prep: f.prep,
               cook: f.cook,
-              ingredients: splitLines(f.ingredients),
-              steps: splitLines(f.steps, true),
+              ingredients: splitLines(linesText('ingredients')),
+              steps: splitLines(linesText('steps'), true),
               notes: f.notes.trim(),
               source: f.source.trim(),
               photo: formPhoto,
@@ -3810,64 +3956,64 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               updatedAt: Date.now()
             }, uid);
             if (r) {
-              _context67.next = 7;
+              _context67.next = 11;
               break;
             }
             return _context67.abrupt("return", toast('Donnez un titre à la recette.'));
-          case 7:
+          case 11:
             extra = formExtra, kept = new Set(extra.map(function (p) {
               return p.id;
             }));
-            _context67.next = 10;
+            _context67.next = 14;
             return saveRecipe(r, old === null || old === void 0 ? void 0 : old.sync.base);
-          case 10:
-            _iterator23 = _createForOfIteratorHelper(old ? photosOf(r.id) : []);
-            _context67.prev = 11;
-            _iterator23.s();
-          case 13:
-            if ((_step23 = _iterator23.n()).done) {
-              _context67.next = 20;
+          case 14:
+            _iterator25 = _createForOfIteratorHelper(old ? photosOf(r.id) : []);
+            _context67.prev = 15;
+            _iterator25.s();
+          case 17:
+            if ((_step25 = _iterator25.n()).done) {
+              _context67.next = 24;
               break;
             }
-            p = _step23.value;
+            p = _step25.value;
             if (kept.has(p.id)) {
-              _context67.next = 18;
+              _context67.next = 22;
               break;
             }
-            _context67.next = 18;
+            _context67.next = 22;
             return persist(tombstone(p));
-          case 18:
-            _context67.next = 13;
-            break;
-          case 20:
-            _context67.next = 25;
-            break;
           case 22:
-            _context67.prev = 22;
-            _context67.t0 = _context67["catch"](11);
-            _iterator23.e(_context67.t0);
-          case 25:
-            _context67.prev = 25;
-            _iterator23.f();
-            return _context67.finish(25);
-          case 28:
-            _iterator24 = _createForOfIteratorHelper(extra.entries());
+            _context67.next = 17;
+            break;
+          case 24:
+            _context67.next = 29;
+            break;
+          case 26:
+            _context67.prev = 26;
+            _context67.t0 = _context67["catch"](15);
+            _iterator25.e(_context67.t0);
+          case 29:
             _context67.prev = 29;
-            _iterator24.s();
-          case 31:
-            if ((_step24 = _iterator24.n()).done) {
-              _context67.next = 41;
-              break;
-            }
-            _step24$value = _slicedToArray(_step24.value, 2), i = _step24$value[0], _p2 = _step24$value[1];
-            if (!_p2.id) {
-              _context67.next = 35;
-              break;
-            }
-            return _context67.abrupt("continue", 39);
+            _iterator25.f();
+            return _context67.finish(29);
+          case 32:
+            _iterator26 = _createForOfIteratorHelper(extra.entries());
+            _context67.prev = 33;
+            _iterator26.s();
           case 35:
+            if ((_step26 = _iterator26.n()).done) {
+              _context67.next = 45;
+              break;
+            }
+            _step26$value = _slicedToArray(_step26.value, 2), i = _step26$value[0], _p2 = _step26$value[1];
+            if (!_p2.id) {
+              _context67.next = 39;
+              break;
+            }
+            return _context67.abrupt("continue", 43);
+          case 39:
             id = uid();
-            _context67.next = 38;
+            _context67.next = 42;
             return persist({
               id: id,
               photoOf: r.id,
@@ -3878,33 +4024,33 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
                 base: ''
               }
             });
-          case 38:
+          case 42:
             _p2.id = id;
-          case 39:
-            _context67.next = 31;
-            break;
-          case 41:
-            _context67.next = 46;
-            break;
           case 43:
-            _context67.prev = 43;
-            _context67.t1 = _context67["catch"](29);
-            _iterator24.e(_context67.t1);
-          case 46:
-            _context67.prev = 46;
-            _iterator24.f();
-            return _context67.finish(46);
-          case 49:
+            _context67.next = 35;
+            break;
+          case 45:
+            _context67.next = 50;
+            break;
+          case 47:
+            _context67.prev = 47;
+            _context67.t1 = _context67["catch"](33);
+            _iterator26.e(_context67.t1);
+          case 50:
+            _context67.prev = 50;
+            _iterator26.f();
+            return _context67.finish(50);
+          case 53:
             syncNow();
             delete state.servings[r.id];
             formDirty = false;
             toast('Recette enregistrée');
             location.replace('#/recette/' + r.id);
-          case 54:
+          case 58:
           case "end":
             return _context67.stop();
         }
-      }, _callee67, null, [[11, 22, 25, 28], [29, 43, 46, 49]]);
+      }, _callee67, null, [[15, 26, 29, 32], [33, 47, 50, 53]]);
     }));
     return _submitForm.apply(this, arguments);
   }
@@ -3917,33 +4063,33 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   function renderFridge() {
     var recipes = _toConsumableArray(state.recipes.values()),
       products = new Map();
-    var _iterator15 = _createForOfIteratorHelper(recipes),
-      _step15;
+    var _iterator17 = _createForOfIteratorHelper(recipes),
+      _step17;
     try {
-      for (_iterator15.s(); !(_step15 = _iterator15.n()).done;) {
-        var r = _step15.value;
-        var _iterator16 = _createForOfIteratorHelper(new Map(r.ingredients.map(productOf).filter(Boolean).map(function (p) {
+      for (_iterator17.s(); !(_step17 = _iterator17.n()).done;) {
+        var r = _step17.value;
+        var _iterator18 = _createForOfIteratorHelper(new Map(r.ingredients.map(productOf).filter(Boolean).map(function (p) {
             return [p.key, p];
           })).values()),
-          _step16;
+          _step18;
         try {
-          for (_iterator16.s(); !(_step16 = _iterator16.n()).done;) {
-            var p = _step16.value;
+          for (_iterator18.s(); !(_step18 = _iterator18.n()).done;) {
+            var p = _step18.value;
             var known = products.get(p.key);
             if (known) known.n++;else products.set(p.key, _objectSpread(_objectSpread({}, p), {}, {
               n: 1
             }));
           }
         } catch (err) {
-          _iterator16.e(err);
+          _iterator18.e(err);
         } finally {
-          _iterator16.f();
+          _iterator18.f();
         }
       }
     } catch (err) {
-      _iterator15.e(err);
+      _iterator17.e(err);
     } finally {
-      _iterator15.f();
+      _iterator17.f();
     }
     var query = normalize($('#product').value),
       LIMIT = 24;
@@ -3964,9 +4110,9 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       return m.length ? "Il manque ".concat(m.slice(0, 4).join(', ')).concat(m.length > 4 ? " et ".concat(m.length - 4, " de plus") : '') : 'Vous avez tout';
     };
     var found = cookable(recipes, _have).slice(0, 30);
-    $('#cookable').innerHTML = found.length ? "<h2 class=\"type\">Recettes possibles</h2><ul class=\"lines\">".concat(found.map(function (_ref24) {
-      var r = _ref24.recipe,
-        missing = _ref24.missing;
+    $('#cookable').innerHTML = found.length ? "<h2 class=\"type\">Recettes possibles</h2><ul class=\"lines\">".concat(found.map(function (_ref26) {
+      var r = _ref26.recipe,
+        missing = _ref26.missing;
       return "<li><a href=\"#/recette/".concat(esc(r.id), "\">\n      <span class=\"thumb\">").concat(photoHtml(r), "</span><span><strong>").concat(esc(r.title), "</strong><small>").concat(esc(lacks(missing)), "</small></span></a></li>");
     }).join(''), "</ul>") : '<div class="empty"><p>Les recettes apparaîtront ici, en commençant par celles où il manque le moins de choses.</p></div>';
   }
@@ -4051,21 +4197,21 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       })];
     })), [['Déjà pris', items.filter(function (i) {
       return i.done;
-    })]]).filter(function (_ref25) {
-      var _ref26 = _slicedToArray(_ref25, 2),
-        list = _ref26[1];
+    })]]).filter(function (_ref27) {
+      var _ref28 = _slicedToArray(_ref27, 2),
+        list = _ref28[1];
       return list.length;
     });
-    view.innerHTML = "<header class=\"bar\"><h1>Courses</h1></header>\n    ".concat(shared() ? "<div class=\"segment\" role=\"group\" aria-label=\"Liste affich\xE9e\">\n      <button data-act=\"listmode\" data-v=\"own\" aria-pressed=\"".concat(lists.mode === 'own', "\">Ma liste</button>\n      <button data-act=\"listmode\" data-v=\"shared\" aria-pressed=\"").concat(lists.mode === 'shared', "\">Liste familiale</button></div>\n      <p class=\"meta listnote\">").concat(lists.mode === 'shared' ? 'Visible et modifiable par toute la famille.' : 'Visible uniquement sur cet appareil.', "</p>") : '', "\n    <form id=\"add\" class=\"addline\"><input name=\"t\" placeholder=\"Ajouter un article\" aria-label=\"Article \xE0 ajouter\" autocomplete=\"off\" maxlength=\"200\" required><button class=\"btn primary\">Ajouter</button></form>\n    <div class=\"usual\">").concat(_usual.length ? '<button class="btn small" data-act="addusual">Ajouter mes habituels</button><button class="btn small" data-act="usual" aria-label="Modifier mes courses habituelles">Modifier</button>' : '<button class="btn small" data-act="usual">Préparer mes courses habituelles</button>', "</div>\n    ").concat(items.length ? "".concat(aisles.map(function (_ref27) {
-      var _ref28 = _slicedToArray(_ref27, 2),
-        name = _ref28[0],
-        list = _ref28[1];
+    view.innerHTML = "<header class=\"bar\"><h1>Courses</h1></header>\n    ".concat(shared() ? "<div class=\"segment\" role=\"group\" aria-label=\"Liste affich\xE9e\">\n      <button data-act=\"listmode\" data-v=\"own\" aria-pressed=\"".concat(lists.mode === 'own', "\">Ma liste</button>\n      <button data-act=\"listmode\" data-v=\"shared\" aria-pressed=\"").concat(lists.mode === 'shared', "\">Liste familiale</button></div>\n      <p class=\"meta listnote\">").concat(lists.mode === 'shared' ? 'Visible et modifiable par toute la famille.' : 'Visible uniquement sur cet appareil.', "</p>") : '', "\n    <form id=\"add\" class=\"addline\"><input name=\"t\" placeholder=\"Ajouter un article\" aria-label=\"Article \xE0 ajouter\" autocomplete=\"off\" maxlength=\"200\" required><button class=\"btn primary\">Ajouter</button></form>\n    <div class=\"usual\">").concat(_usual.length ? '<button class="btn small" data-act="addusual">Ajouter mes habituels</button><button class="btn small" data-act="usual" aria-label="Modifier mes courses habituelles">Modifier</button>' : '<button class="btn small" data-act="usual">Préparer mes courses habituelles</button>', "</div>\n    ").concat(items.length ? "".concat(aisles.map(function (_ref29) {
+      var _ref30 = _slicedToArray(_ref29, 2),
+        name = _ref30[0],
+        list = _ref30[1];
       return "<h2 class=\"aisle\">".concat(esc(name), "</h2><ul class=\"shop\">").concat(list.map(function (i) {
         return "\n      <li><label><input type=\"checkbox\" data-id=\"".concat(esc(i.id), "\"").concat(i.done ? ' checked' : '', "><span>").concat(esc(i.text), "</span></label></li>");
       }).join(''), "</ul>");
     }).join(''), "\n      <div class=\"actions\">").concat(done ? '<button class="btn" data-act="cleardone">Retirer les articles cochés</button>' : '', "\n      <button class=\"btn danger\" data-act=\"clearall\">Vider la liste</button></div>") : '<div class="empty"><h2>Rien à acheter</h2><p>Ajoutez un article ici, ou ouvrez une recette et touchez « Ajouter à la liste de courses ».</p></div>');
     $('#add').addEventListener('submit', function () {
-      var _ref29 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee20(e) {
+      var _ref31 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee20(e) {
         var text;
         return _regeneratorRuntime().wrap(function _callee20$(_context20) {
           while (1) switch (_context20.prev = _context20.next) {
@@ -4090,7 +4236,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
         }, _callee20);
       }));
       return function (_x39) {
-        return _ref29.apply(this, arguments);
+        return _ref31.apply(this, arguments);
       };
     }());
   }
@@ -4180,10 +4326,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       };
       return "<section class=\"day".concat(key === today ? ' today' : '', "\"><h2>").concat(dayName(d), "</h2>\n      ").concat(meals.some(function (i) {
         return !i.slot;
-      }) ? "<div class=\"slot\"><h3>Repas</h3>".concat(list(''), "</div>") : '', "\n      ").concat(Object.entries(SLOTS).map(function (_ref30) {
-        var _ref31 = _slicedToArray(_ref30, 2),
-          slot = _ref31[0],
-          label = _ref31[1];
+      }) ? "<div class=\"slot\"><h3>Repas</h3>".concat(list(''), "</div>") : '', "\n      ").concat(Object.entries(SLOTS).map(function (_ref32) {
+        var _ref33 = _slicedToArray(_ref32, 2),
+          slot = _ref33[0],
+          label = _ref33[1];
         return "<div class=\"slot\"><h3>".concat(label, "</h3>").concat(list(slot), "\n        <button class=\"round\" data-act=\"pick\" data-day=\"").concat(key, "\" data-slot=\"").concat(slot, "\" aria-label=\"Ajouter un repas, ").concat(whenName(key, slot), "\">").concat(icon('plus'), "</button></div>");
       }).join(''), "</section>");
     }).join(''), "</div>\n    <div class=\"actions\"><button class=\"btn wide\" data-act=\"sharemenu\" ").concat(menu.items.some(function (i) {
@@ -4240,7 +4386,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       words = normalize(text).split(/\s+/).filter(Boolean);
     var found = _toConsumableArray(state.recipes.values()).filter(function (r) {
       return words.every(function (w) {
-        return normalize("".concat(r.title, " ").concat(r.category)).includes(w);
+        return normalize("".concat(r.title, " ").concat(r.categories.join(' '))).includes(w);
       });
     }).sort(function (a, b) {
       return a.title.localeCompare(b.title, 'fr');
@@ -4280,7 +4426,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   function _exportAll() {
     _exportAll = _asyncToGenerator(_regeneratorRuntime().mark(function _callee70() {
       var _navigator$canShare3, _navigator3;
-      var recipes, _iterator25, _step25, r, photos, _iterator26, _step26, p, data, d, two, name, file, shared;
+      var recipes, _iterator27, _step27, r, photos, _iterator28, _step28, p, data, d, two, name, file, shared;
       return _regeneratorRuntime().wrap(function _callee70$(_context70) {
         while (1) switch (_context70.prev = _context70.next) {
           case 0:
@@ -4291,25 +4437,25 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             return _context70.abrupt("return", toast("Cet appareil est trop ancien pour l'export. Faites-le depuis un appareil plus récent."));
           case 2:
             recipes = [];
-            _iterator25 = _createForOfIteratorHelper(state.recipes.values());
+            _iterator27 = _createForOfIteratorHelper(state.recipes.values());
             _context70.prev = 4;
-            _iterator25.s();
+            _iterator27.s();
           case 6:
-            if ((_step25 = _iterator25.n()).done) {
+            if ((_step27 = _iterator27.n()).done) {
               _context70.next = 35;
               break;
             }
-            r = _step25.value;
+            r = _step27.value;
             photos = [];
-            _iterator26 = _createForOfIteratorHelper(photosOf(r.id));
+            _iterator28 = _createForOfIteratorHelper(photosOf(r.id));
             _context70.prev = 10;
-            _iterator26.s();
+            _iterator28.s();
           case 12:
-            if ((_step26 = _iterator26.n()).done) {
+            if ((_step28 = _iterator28.n()).done) {
               _context70.next = 24;
               break;
             }
-            p = _step26.value;
+            p = _step28.value;
             _context70.t0 = photos;
             _context70.t1 = p.id;
             _context70.t2 = p.at;
@@ -4332,10 +4478,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 26:
             _context70.prev = 26;
             _context70.t5 = _context70["catch"](10);
-            _iterator26.e(_context70.t5);
+            _iterator28.e(_context70.t5);
           case 29:
             _context70.prev = 29;
-            _iterator26.f();
+            _iterator28.f();
             return _context70.finish(29);
           case 32:
             recipes.push(_objectSpread(_objectSpread({}, cleanRecipe(r, uid)), photos.length && {
@@ -4350,10 +4496,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 37:
             _context70.prev = 37;
             _context70.t6 = _context70["catch"](4);
-            _iterator25.e(_context70.t6);
+            _iterator27.e(_context70.t6);
           case 40:
             _context70.prev = 40;
-            _iterator25.f();
+            _iterator27.f();
             return _context70.finish(40);
           case 43:
             data = JSON.stringify({
@@ -4413,7 +4559,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function _importFile() {
     _importFile = _asyncToGenerator(_regeneratorRuntime().mark(function _callee71(e) {
-      var file, list, data, fresh, extras, invalid, _iterator27, _step27, raw, r, current, _iterator28, _step28, _state$records$get, _r, _iterator30, _step30, _r2, _iterator31, _step31, _step31$value, id, photos, _iterator32, _step32, p, there, n;
+      var file, list, data, fresh, extras, invalid, _iterator29, _step29, raw, r, current, _iterator30, _step30, _state$records$get, _r, _iterator32, _step32, _r2, _iterator33, _step33, _step33$value, id, photos, _iterator34, _step34, p, there, n;
       return _regeneratorRuntime().wrap(function _callee71$(_context71) {
         while (1) switch (_context71.prev = _context71.next) {
           case 0:
@@ -4448,15 +4594,15 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 18:
             fresh = new Map(), extras = new Map();
             invalid = 0;
-            _iterator27 = _createForOfIteratorHelper(list);
+            _iterator29 = _createForOfIteratorHelper(list);
             _context71.prev = 21;
-            _iterator27.s();
+            _iterator29.s();
           case 23:
-            if ((_step27 = _iterator27.n()).done) {
+            if ((_step29 = _iterator29.n()).done) {
               _context71.next = 33;
               break;
             }
-            raw = _step27.value;
+            raw = _step29.value;
             r = cleanRecipe(raw, uid);
             if (r) {
               _context71.next = 29;
@@ -4479,21 +4625,21 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 35:
             _context71.prev = 35;
             _context71.t3 = _context71["catch"](21);
-            _iterator27.e(_context71.t3);
+            _iterator29.e(_context71.t3);
           case 38:
             _context71.prev = 38;
-            _iterator27.f();
+            _iterator29.f();
             return _context71.finish(38);
           case 41:
-            _iterator28 = _createForOfIteratorHelper(fresh.values());
+            _iterator30 = _createForOfIteratorHelper(fresh.values());
             _context71.prev = 42;
-            _iterator28.s();
+            _iterator30.s();
           case 44:
-            if ((_step28 = _iterator28.n()).done) {
+            if ((_step30 = _iterator30.n()).done) {
               _context71.next = 53;
               break;
             }
-            _r = _step28.value;
+            _r = _step30.value;
             if (!(_r.photo.length > PHOTO_MAX)) {
               _context71.next = 50;
               break;
@@ -4518,57 +4664,57 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 55:
             _context71.prev = 55;
             _context71.t4 = _context71["catch"](42);
-            _iterator28.e(_context71.t4);
+            _iterator30.e(_context71.t4);
           case 58:
             _context71.prev = 58;
-            _iterator28.f();
+            _iterator30.f();
             return _context71.finish(58);
           case 61:
             _context71.next = 63;
             return tx('recipes', 'readwrite', function (s) {
-              var _iterator29 = _createForOfIteratorHelper(fresh.values()),
-                _step29;
+              var _iterator31 = _createForOfIteratorHelper(fresh.values()),
+                _step31;
               try {
-                for (_iterator29.s(); !(_step29 = _iterator29.n()).done;) {
-                  var r = _step29.value;
+                for (_iterator31.s(); !(_step31 = _iterator31.n()).done;) {
+                  var r = _step31.value;
                   s.put(r);
                 }
               } catch (err) {
-                _iterator29.e(err);
+                _iterator31.e(err);
               } finally {
-                _iterator29.f();
+                _iterator31.f();
               }
             });
           case 63:
-            _iterator30 = _createForOfIteratorHelper(fresh.values());
+            _iterator32 = _createForOfIteratorHelper(fresh.values());
             try {
-              for (_iterator30.s(); !(_step30 = _iterator30.n()).done;) {
-                _r2 = _step30.value;
+              for (_iterator32.s(); !(_step32 = _iterator32.n()).done;) {
+                _r2 = _step32.value;
                 remember(_r2);
               }
             } catch (err) {
-              _iterator30.e(err);
+              _iterator32.e(err);
             } finally {
-              _iterator30.f();
+              _iterator32.f();
             }
-            _iterator31 = _createForOfIteratorHelper(extras);
+            _iterator33 = _createForOfIteratorHelper(extras);
             _context71.prev = 66;
-            _iterator31.s();
+            _iterator33.s();
           case 68:
-            if ((_step31 = _iterator31.n()).done) {
+            if ((_step33 = _iterator33.n()).done) {
               _context71.next = 94;
               break;
             }
-            _step31$value = _slicedToArray(_step31.value, 2), id = _step31$value[0], photos = _step31$value[1];
-            _iterator32 = _createForOfIteratorHelper(photos);
+            _step33$value = _slicedToArray(_step33.value, 2), id = _step33$value[0], photos = _step33$value[1];
+            _iterator34 = _createForOfIteratorHelper(photos);
             _context71.prev = 71;
-            _iterator32.s();
+            _iterator34.s();
           case 73:
-            if ((_step32 = _iterator32.n()).done) {
+            if ((_step34 = _iterator34.n()).done) {
               _context71.next = 84;
               break;
             }
-            p = _step32.value;
+            p = _step34.value;
             if (!(!isPhoto(p === null || p === void 0 ? void 0 : p.photo) || p.photo.length > PHOTO_MAX || !/^[\w-]{1,64}$/.test(p.id) || photosOf(id).length >= EXTRA_MAX)) {
               _context71.next = 77;
               break;
@@ -4602,10 +4748,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 86:
             _context71.prev = 86;
             _context71.t5 = _context71["catch"](71);
-            _iterator32.e(_context71.t5);
+            _iterator34.e(_context71.t5);
           case 89:
             _context71.prev = 89;
-            _iterator32.f();
+            _iterator34.f();
             return _context71.finish(89);
           case 92:
             _context71.next = 68;
@@ -4616,10 +4762,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
           case 96:
             _context71.prev = 96;
             _context71.t6 = _context71["catch"](66);
-            _iterator31.e(_context71.t6);
+            _iterator33.e(_context71.t6);
           case 99:
             _context71.prev = 99;
-            _iterator31.f();
+            _iterator33.f();
             return _context71.finish(99);
           case 102:
             syncNow();
@@ -4658,18 +4804,18 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       id = _hash$split2[2];
     var r = state.recipes.get(id);
     document.body.dataset.page = page || 'liste';
-    var _iterator17 = _createForOfIteratorHelper(document.querySelectorAll('#tabs a')),
-      _step17;
+    var _iterator19 = _createForOfIteratorHelper(document.querySelectorAll('#tabs a')),
+      _step19;
     try {
-      for (_iterator17.s(); !(_step17 = _iterator17.n()).done;) {
-        var a = _step17.value;
+      for (_iterator19.s(); !(_step19 = _iterator19.n()).done;) {
+        var a = _step19.value;
         var tab = page === 'corbeille' ? 'reglages' : ['menu', 'courses', 'reglages'].includes(page) ? page : 'recettes';
         if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page');else a.removeAttribute('aria-current');
       }
     } catch (err) {
-      _iterator17.e(err);
+      _iterator19.e(err);
     } finally {
-      _iterator17.f();
+      _iterator19.f();
     }
     if (page !== 'cuisiner') releaseAwake();
     if (page) scrollTo(0, 0);
@@ -4846,20 +4992,20 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     },
     duplicate: function duplicate() {
       return _asyncToGenerator(_regeneratorRuntime().mark(function _callee25() {
-        var r, extra, _iterator18, _step18, p;
+        var r, extra, _iterator20, _step20, p;
         return _regeneratorRuntime().wrap(function _callee25$(_context25) {
           while (1) switch (_context25.prev = _context25.next) {
             case 0:
               r = currentRecipe(), extra = [];
-              _iterator18 = _createForOfIteratorHelper(photosOf(r.id));
+              _iterator20 = _createForOfIteratorHelper(photosOf(r.id));
               _context25.prev = 2;
-              _iterator18.s();
+              _iterator20.s();
             case 4:
-              if ((_step18 = _iterator18.n()).done) {
+              if ((_step20 = _iterator20.n()).done) {
                 _context25.next = 14;
                 break;
               }
-              p = _step18.value;
+              p = _step20.value;
               _context25.t0 = extra;
               _context25.next = 9;
               return loadPhoto(p);
@@ -4878,10 +5024,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             case 16:
               _context25.prev = 16;
               _context25.t3 = _context25["catch"](2);
-              _iterator18.e(_context25.t3);
+              _iterator20.e(_context25.t3);
             case 19:
               _context25.prev = 19;
-              _iterator18.f();
+              _iterator20.f();
               return _context25.finish(19);
             case 22:
               draft = _objectSpread(_objectSpread({}, r), {}, {
@@ -5063,6 +5209,56 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     cancel: function cancel() {
       var r = currentRecipe();
       location.hash = r ? '#/recette/' + r.id : '#/';
+    },
+    tag: function tag(el) {
+      var t = el.dataset.v;
+      if (!formTags.delete(t)) formTags.add(t);
+      el.setAttribute('aria-pressed', formTags.has(t));
+      formDirty = true;
+    },
+    addtag: function addtag() {
+      var box = $('#newTag'),
+        text = box.value.replace(/\s+/g, ' ').trim();
+      if (!text) return box.focus();
+      var same = Array.from($('#tags').children).map(function (b) {
+        return b.dataset.v;
+      }).find(function (t) {
+        return normalize(t) === normalize(text);
+      });
+      formTags.add(same || text[0].toUpperCase() + text.slice(1));
+      box.value = '';
+      formDirty = true;
+      renderTags();
+    },
+    portion: function portion(el) {
+      var box = $('#servings');
+      box.value = Math.min(999, Math.max(1, (Math.round(+box.value) || 0) + +el.dataset.n));
+      formDirty = true;
+    },
+    addline: function addline(el) {
+      var list = $('#' + el.dataset.list),
+        last = list.lastElementChild;
+      if (last.firstChild.value.trim()) insertLines(list, last, ['']);else last.firstChild.focus();
+    },
+    upline: function upline(el) {
+      var li = el.parentNode,
+        list = li.parentNode;
+      list.insertBefore(li, li.previousElementSibling);
+      labelLines(list);
+      (el.disabled ? li.firstChild : el).focus();
+      formDirty = true;
+    },
+    delline: function delline(el) {
+      var li = el.parentNode,
+        list = li.parentNode,
+        near = li.nextElementSibling || li.previousElementSibling;
+      if (near) list.removeChild(li);else {
+        li.firstChild.value = '';
+        fitLine(li.firstChild);
+      }
+      labelLines(list);
+      if (near) near.lastChild.focus();
+      formDirty = true;
     },
     nophoto: function nophoto() {
       formPhoto = '';
@@ -5323,10 +5519,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       }, function (_, i) {
         return addDays(new Date(), i);
       }).map(function (d, i) {
-        return "<div class=\"planline\"><span>".concat(i ? dayName(d) : "Aujourd'hui", "</span>").concat(Object.entries(SLOTS).map(function (_ref32) {
-          var _ref33 = _slicedToArray(_ref32, 2),
-            slot = _ref33[0],
-            label = _ref33[1];
+        return "<div class=\"planline\"><span>".concat(i ? dayName(d) : "Aujourd'hui", "</span>").concat(Object.entries(SLOTS).map(function (_ref34) {
+          var _ref35 = _slicedToArray(_ref34, 2),
+            slot = _ref35[0],
+            label = _ref35[1];
           return "<button class=\"btn small\" data-act=\"planday\" data-day=\"".concat(dayKey(d), "\" data-slot=\"").concat(slot, "\" aria-label=\"").concat(whenName(dayKey(d), slot), "\">").concat(label, "</button>");
         }).join(''), "</div>");
       }).join(''), "</div>\n      <button class=\"btn wide\" data-act=\"closesheet\">Annuler</button>"));
@@ -5436,7 +5632,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               closeSheet();
               fillForm(f, _p);
               importPhoto(form, _p.image);
-              toast(!_p.steps.length ? "Le site ne donne pas les étapes : ajoutez-les avant d'enregistrer." : _p.category ? "Vérifiez la recette, puis enregistrez-la." : 'Vérifiez la recette, puis choisissez son type.');
+              toast(!_p.steps.length ? "Le site ne donne pas les étapes : ajoutez-les avant d'enregistrer." : _p.categories.length ? "Vérifiez la recette, puis enregistrez-la." : 'Vérifiez la recette, puis choisissez ses étiquettes.');
               _context42.next = 23;
               break;
             case 20:
@@ -5466,7 +5662,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             case 33:
               closeSheet();
               fillForm(f, p);
-              toast(p.ingredients.length && p.steps.length ? 'Vérifiez la recette, puis choisissez son type.' : 'Le texte a été mal reconnu. Vérifiez bien les ingrédients et les étapes.');
+              toast(p.ingredients.length && p.steps.length ? 'Vérifiez la recette, puis choisissez ses étiquettes.' : 'Le texte a été mal reconnu. Vérifiez bien les ingrédients et les étapes.');
             case 36:
             case "end":
               return _context42.stop();
@@ -5639,7 +5835,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
     if (el) actions[el.dataset.act](el);
   });
   view.addEventListener('change', function () {
-    var _ref34 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee47(e) {
+    var _ref36 = _asyncToGenerator(_regeneratorRuntime().mark(function _callee47(e) {
       return _regeneratorRuntime().wrap(function _callee47$(_context47) {
         while (1) switch (_context47.prev = _context47.next) {
           case 0:
@@ -5664,7 +5860,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       }, _callee47);
     }));
     return function (_x46) {
-      return _ref34.apply(this, arguments);
+      return _ref36.apply(this, arguments);
     };
   }());
   $('#sheet').addEventListener('click', function (e) {
@@ -5697,7 +5893,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }, 60000);
   var SAMPLE = {
     title: 'Crêpes',
-    category: 'Dessert',
+    categories: ['Dessert'],
     temp: 'chaud',
     servings: 4,
     prep: 10,
@@ -5711,48 +5907,48 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function _upgrade() {
     _upgrade = _asyncToGenerator(_regeneratorRuntime().mark(function _callee72(recipes, meals) {
-      var _iterator33, _step33, r;
+      var format, _iterator35, _step35, r;
       return _regeneratorRuntime().wrap(function _callee72$(_context72) {
         while (1) switch (_context72.prev = _context72.next) {
           case 0:
             _context72.next = 2;
             return kv.get('format');
           case 2:
-            _context72.t0 = _context72.sent;
-            if (!(_context72.t0 === 2)) {
+            format = _context72.sent;
+            if (!(format === 3)) {
               _context72.next = 5;
               break;
             }
             return _context72.abrupt("return");
           case 5:
-            _iterator33 = _createForOfIteratorHelper(recipes);
+            _iterator35 = _createForOfIteratorHelper(recipes);
             try {
-              for (_iterator33.s(); !(_step33 = _iterator33.n()).done;) {
-                r = _step33.value;
+              for (_iterator35.s(); !(_step35 = _iterator35.n()).done;) {
+                r = _step35.value;
                 if (r.sync && !r.sync.dirty) r.sync.stale = true;
               }
             } catch (err) {
-              _iterator33.e(err);
+              _iterator35.e(err);
             } finally {
-              _iterator33.f();
+              _iterator35.f();
             }
             _context72.next = 9;
             return tx('recipes', 'readwrite', function (s) {
-              var _iterator34 = _createForOfIteratorHelper(recipes),
-                _step34;
+              var _iterator36 = _createForOfIteratorHelper(recipes),
+                _step36;
               try {
-                for (_iterator34.s(); !(_step34 = _iterator34.n()).done;) {
-                  var r = _step34.value;
+                for (_iterator36.s(); !(_step36 = _iterator36.n()).done;) {
+                  var r = _step36.value;
                   s.put(r);
                 }
               } catch (err) {
-                _iterator34.e(err);
+                _iterator36.e(err);
               } finally {
-                _iterator34.f();
+                _iterator36.f();
               }
             });
           case 9:
-            if (!(meals !== null && meals !== void 0 && meals.base)) {
+            if (!(format !== 2 && meals !== null && meals !== void 0 && meals.base)) {
               _context72.next = 13;
               break;
             }
@@ -5764,7 +5960,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             return kv.set('cursor', null);
           case 15:
             _context72.next = 17;
-            return kv.set('format', 2);
+            return kv.set('format', 3);
           case 17:
           case "end":
             return _context72.stop();
@@ -5775,7 +5971,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   (function () {
     var _start = _asyncToGenerator(_regeneratorRuntime().mark(function _callee48() {
-      var _yield$Promise$all, _yield$Promise$all2, recipes, own, common, mode, lock, meals, _iterator19, _step19, key, _iterator20, _step20, r;
+      var _yield$Promise$all, _yield$Promise$all2, recipes, own, common, mode, lock, meals, _iterator21, _step21, key, _iterator22, _step22, r;
       return _regeneratorRuntime().wrap(function _callee48$(_context48) {
         while (1) switch (_context48.prev = _context48.next) {
           case 0:
@@ -5808,16 +6004,16 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             _context48.t1 = [];
           case 19:
             _context48.t2 = _context48.t1;
-            _iterator19 = (0, _context48.t0)(_context48.t2);
+            _iterator21 = (0, _context48.t0)(_context48.t2);
             try {
-              for (_iterator19.s(); !(_step19 = _iterator19.n()).done;) {
-                key = _step19.value;
+              for (_iterator21.s(); !(_step21 = _iterator21.n()).done;) {
+                key = _step21.value;
                 _have.add(key);
               }
             } catch (err) {
-              _iterator19.e(err);
+              _iterator21.e(err);
             } finally {
-              _iterator19.f();
+              _iterator21.f();
             }
             _context48.next = 24;
             return kv.get('usual');
@@ -5830,20 +6026,21 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             _context48.t3 = [];
           case 27:
             _usual = _context48.t3;
-            _iterator20 = _createForOfIteratorHelper(recipes);
+            _iterator22 = _createForOfIteratorHelper(recipes);
             try {
-              for (_iterator20.s(); !(_step20 = _iterator20.n()).done;) {
-                r = _step20.value;
+              for (_iterator22.s(); !(_step22 = _iterator22.n()).done;) {
+                r = _step22.value;
                 r.sync || (r.sync = {
                   dirty: true,
                   base: ''
                 });
+                if (r.title) r.categories || (r.categories = [r.category || 'Autre']);
                 remember(r);
               }
             } catch (err) {
-              _iterator20.e(err);
+              _iterator22.e(err);
             } finally {
-              _iterator20.f();
+              _iterator22.f();
             }
             lists.own = own || [];
             lists.shared = common || lists.shared;
