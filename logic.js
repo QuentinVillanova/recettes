@@ -47,7 +47,7 @@ function scaleIngredient(line, factor) {
 }
 
 const isHeading = line => /:\s*$/.test(line);
-const normalize = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const normalize = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae').trim();
 
 function splitLines(text, steps) {
   const bullet = steps ? /^(?:[-•*–]\s+|\d+\s*[.)]\s+)/ : /^[-•*–]\s+/;
@@ -76,7 +76,7 @@ const cleanItems = v => (Array.isArray(v) ? v : [])
   .filter(i => i && typeof i.id === 'string' && typeof i.text === 'string')
   .map(i => ({ id: i.id, text: i.text, done: i.done === true }));
 
-// Durées citées dans une étape, en secondes. « 10 à 15 min » donne 10 min : mieux vaut vérifier tôt.
+// Durées citées dans un texte, en secondes. « 10 à 15 min » donne 10 min.
 function findDurations(text) {
   const re = /(\d+(?:[.,]\d+)?)(?:\s*(?:à|-|–)\s*\d+(?:[.,]\d+)?)?\s*(?:(h(?:eures?)?)(?![a-zà-ÿ])(?:\s*(\d{1,2})(?!\d)(?:\s*(?:minutes?|min|mn)(?![a-zà-ÿ]))?)?|(minutes?|min|mn)(?![a-zà-ÿ])|(secondes?|sec|s)(?![a-zà-ÿ]))/gi;
   const found = new Set();
@@ -93,14 +93,113 @@ function formatMinutes(min) {
   const m = min % 60;
   return `${Math.floor(min / 60)} h${m ? ' ' + String(m).padStart(2, '0') : ''}`;
 }
-function formatDuration(s) {
-  if (s < 60) return `${s} s`;
-  return s % 60 ? `${formatMinutes(Math.floor(s / 60))} ${s % 60} s` : formatMinutes(s / 60);
+/* ---------- Menu de la semaine ---------- */
+// Un repas : { id, day: '2026-01-31', text, recipe (id ou ''), servings, done (ingrédients déjà dans les courses) }
+const cleanMenu = v => (Array.isArray(v) ? v : [])
+  .filter(i => i && typeof i.id === 'string' && typeof i.text === 'string' && /^\d{4}-\d\d-\d\d$/.test(i.day))
+  .map(i => ({ id: i.id, day: i.day, text: i.text, recipe: typeof i.recipe === 'string' ? i.recipe : '',
+    servings: Math.min(999, Math.max(1, Math.round(Number(i.servings)) || 1)), done: i.done === true }));
+const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const mondayOf = d => addDays(d, -((d.getDay() + 6) % 7));
+
+/* ---------- Rayons du magasin ---------- */
+// Le premier mot reconnu dans la ligne décide ; à la même place, l'expression la plus longue gagne.
+const AISLES = {
+  'Fruits et légumes': 'ail|ananas|abricot|artichaut|asperge|aubergine|avocat|banane|basilic|betterave|blette|brocoli|butternut|carotte|celeri|cerise|champignon|chou|chou fleur|choux de bruxelles|ciboulette|citron|citronnelle|jus de citron|jus d un citron|jus d orange|zeste|clementine|concombre|coriandre|cornichon frais|courge|courgette|cresson|echalote|endive|epinard|estragon|fenouil|feve|figue|fraise|framboise|fruit|gingembre|grenade|groseille|haricot vert|herbe|kiwi|laitue|legume|mache|mandarine|mangue|melon|menthe|mure|myrtille|navet|oignon|orange|oseille|panais|pamplemousse|pasteque|patate|patate douce|peche|persil|petit pois|petits pois|piment frais|poire|poireau|poivron|pomme|pomme de terre|pommes de terre|potimarron|potiron|prune|radis|raisin|rhubarbe|roquette|rutabaga|salade|sauge|tomate|topinambour',
+  'Viandes et poissons': 'agneau|andouillette|bacon|bar|boeuf|boudin|bresaola|cabillaud|caille|calamar|canard|chair a saucisse|chipolata|chorizo|colin|coppa|coquille saint jacques|crabe|crevette|dinde|dorade|entrecote|escalope|foie|gambas|gigot|hareng|jambon|lapin|lard|lardon|lieu|lotte|maquereau|merguez|moule|mouton|noix de saint jacques|pancetta|poisson|porc|poulet|rosbif|roti|rumsteck|saucisse|saucisson|saumon|seiche|steak|thon frais|truite|veau|viande|volaille',
+  'Frais et crèmerie': 'beurre|boursin|brie|burrata|camembert|chevre|comte|creme|creme fraiche|emmental|feta|fromage|fromage blanc|gorgonzola|gruyere|halloumi|lait|margarine|mascarpone|mozzarella|oeuf|jaune|parmesan|pate a pizza|pate brisee|pate feuilletee|pate sablee|pecorino|petit suisse|raclette|reblochon|ricotta|roquefort|skyr|tofu|yaourt|yogourt',
+  'Boulangerie': 'baguette|brioche|bun|pain|pain de mie|pita',
+  'Épicerie salée': 'amidon|anchois|avoine|ble|boulgour|bouillon|capre|cacahuete|chapelure|concentre de tomate|tomates concassees|tomates pelees|coulis de tomate|pulpe de tomate|tomates sechees|cornichon|coulis|couscous|cube|cumin|curcuma|curry|epice|farine|feuille de brick|flocon d avoine|fond de veau|fond de volaille|fumet|cannelle|gnocchi|graine|haricot blanc|haricot rouge|herbes de provence|huile|ketchup|lait de coco|creme de coco|laurier|lentille|mais|mayonnaise|moutarde|muscade|noix de muscade|nouille|olive|origan|paprika|pates|penne|pesto|piment|pignon|poivre|pois chiche|pois chiches|polenta|quinoa|ras el hanout|riz|romarin|safran|sardine|sauce|sauce soja|sel|semoule|sesame|spaghetti|lasagne|tagliatelle|macaroni|tahini|thon|thym|tortilla|vermicelle|vinaigre|maizena|fecule',
+  'Épicerie sucrée': 'amande|biscuit|boudoir|cacao|cafe|caramel|cassonade|cereale|chocolat|compote|confiture|beurre de cacahuete|creme de marron|datte|eau de fleur d oranger|extrait de vanille|gelatine|agar agar|levure|levure chimique|levure boulangere|bicarbonate|marron|miel|noisette|noix|noix de cajou|noix de coco|noix de pecan|nutella|pate a tartiner|pistache|praline|pruneau|raisins secs|raisin sec|abricots secs|fruits secs|sirop|speculoos|sucre|the|vanille',
+  'Boissons': 'biere|champagne|cidre|cognac|eau|jus|limonade|porto|rhum|vin|vin blanc|vin rouge|whisky',
+  'Surgelés': 'glace|glacon|sorbet|surgele|surgelee',
+  'Maison': 'allumette|aluminium|dentifrice|eponge|essuie tout|film alimentaire|lessive|liquide vaisselle|mouchoir|papier cuisson|papier toilette|papier sulfurise|pile|sac poubelle|savon|shampoing',
+};
+const AISLE_OF = new Map(Object.entries(AISLES).flatMap(([aisle, words]) => words.split('|').map(w => [w, aisle])));
+const AISLE_NAMES = [...Object.keys(AISLES), 'Autres'];
+function aisleOf(text) {
+  const words = normalize(text).split(/[^a-z0-9]+/).filter(Boolean);
+  if (/^surgele/.test(words[words.length - 1] || '')) return 'Surgelés';
+  const singular = w => (w.length > 3 ? w.replace(/[sx]$/, '') : w);
+  for (let i = 0; i < words.length; i++) {
+    for (let n = Math.min(5, words.length - i); n; n--) {
+      const part = words.slice(i, i + n);
+      const hit = AISLE_OF.get(part.join(' ')) || AISLE_OF.get(part.map(singular).join(' ')) || AISLE_OF.get([singular(part[0]), ...part.slice(1)].join(' '));
+      if (hit) return hit;
+    }
+  }
+  return 'Autres';
 }
-function formatClock(s) {
-  const h = Math.floor(s / 3600), two = n => String(n).padStart(2, '0');
-  const m = Math.floor(s / 60) % 60;
-  return (h ? `${h}:${two(m)}` : m) + ':' + two(s % 60);
+
+/* ---------- Recette collée ---------- */
+// Répartit un texte copié (site, message, note) entre les champs d'une recette. À vérifier par la personne.
+function parseRecipeText(text) {
+  const out = { title: '', servings: 0, prep: 0, cook: 0, ingredients: [], steps: [], notes: [], source: '' };
+  const bare = l => l.replace(/^[^\p{L}\p{N}¼½¾⅓⅔(«"]+/u, '').replace(/[*_]{2,}/g, '').trim();
+  const lines = text.split(/\r?\n|\u2028/).map(l => l.trim()).filter(l => bare(l));
+  const DURATION = '(?:\\d+(?:[.,]\\d+)?\\s*(?:h(?:eures?)?|minutes?|min|mn)\\b\\s*(?:\\d{1,2}\\s*(?:minutes?|min|mn)?\\b)?)';
+  const UNIT = '(?:g|gr|grammes?|kg|mg|ml|cl|dl|l|litres?|c\\. ?a ?[sc]\\.?|cas|cac|cuilleres? a (?:soupe|cafe)|pincees?|sachets?|tranches?|gousses?|verres?|tasses?|bottes?|brins?|pots?|boites?)';
+  const section = l => {
+    const h = normalize(bare(l)).replace(/\([^)]*\)/g, '').replace(/[\s:.!]+$/, '');
+    if (/^(?:les |liste des )?ingredients?(?: (?:pour|de la recette)\b.{0,40})?$/.test(h)) return 'ingredients';
+    if (/^(?:les |la |liste des )?(?:etapes?(?: de (?:la )?(?:preparation|recette))?|preparation(?: de la recette)?|instructions?|realisation|recette|methode|marche a suivre)$/.test(h)) return 'steps';
+    if (/^(?:les |mes |nos )?(?:notes?|conseils?|astuces?|remarques?)(?: du chef)?$/.test(h)) return 'notes';
+    if (/^(?:les )?(?:ustensiles?|materiel)(?: necessaires?)?$/.test(h)) return 'skip';
+    return '';
+  };
+  const minutes = s => Math.round((findDurations(s)[0] || 0) / 60);
+  let where = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = bare(lines[i]), low = normalize(line);
+    const numbered = /^\d+\s*[.)]\s+\D/.test(line) || /^etape \d+/.test(low);
+    if (/^https?:\/\/\S+$/i.test(line)) { out.source ||= line; continue; }
+    const origin = line.match(/^source\s*:\s*(.+)$/i);
+    if (origin) { out.source ||= origin[1]; continue; }
+
+    if (where !== 'steps' && where !== 'notes' && !numbered) {
+      const people = low.match(/(\d+)(?:\s*(?:a|-|–)\s*\d+)?\s*(?:personnes?|pers\b|portions?|parts?\b|couverts?)/);
+      if (people && low.length < 70) out.servings ||= +people[1];
+      // « Préparation : 20 min », ou la durée seule sur la ligne suivante.
+      let timed = false;
+      for (const m of low.matchAll(new RegExp(`(preparation|prep|cuisson|repos|total|temps)\\.?\\s*[:=-]?\\s*(${DURATION})`, 'g'))) {
+        timed = low.length < 110;
+        if (timed && m[1].startsWith('prep')) out.prep ||= minutes(m[2]);
+        if (timed && m[1] === 'cuisson') out.cook ||= minutes(m[2]);
+      }
+      const label = low.match(/^(?:temps de |temps )?(preparation|cuisson|repos|total)\s*:?$/);
+      if (label && lines[i + 1] && new RegExp(`^${DURATION}$`).test(normalize(bare(lines[i + 1])))) {
+        const n = minutes(bare(lines[++i]));
+        if (label[1] === 'preparation') out.prep ||= n;
+        if (label[1] === 'cuisson') out.cook ||= n;
+        continue;
+      }
+      if (timed) continue;
+      const head = section(line);
+      if (!head && people && !out.ingredients.length && low.replace(people[0], '').replace(/\b(?:pour|nombre|de|recette|environ)\b|[^a-z]/g, '') === '') continue;
+    }
+    const next = section(line);
+    if (next) { where = next; continue; }
+    if (where === 'skip') continue;
+    if (where === 'notes') { out.notes.push(line); continue; }
+    if (!out.title && where !== 'steps' && !numbered && !(where === 'ingredients')) { out.title = line.replace(/\s*:$/, '').slice(0, 200); continue; }
+
+    const bullet = /^[-•*–▪◦·]/.test(lines[i]);
+    const short = line.length <= 90 && !(line.length > 45 && /[.!]$/.test(line));
+    const isIngredient = where !== 'steps' && !numbered && short
+      && (where === 'ingredients' || bullet || parseIngredient(line) || (isHeading(line) && out.ingredients.length + 1 && !out.steps.length));
+    if (isIngredient) {
+      // « 200 g » seul sur sa ligne : le nom de l'ingrédient est sur la suivante.
+      if (new RegExp(`^${NUM}\\s*${UNIT}?$`).test(low) && lines[i + 1] && !section(lines[i + 1])) out.ingredients.push(`${line} ${bare(lines[++i])}`);
+      else out.ingredients.push(line);
+      continue;
+    }
+    if (where !== 'steps' && !out.ingredients.length && !numbered) { out.notes.push(line); continue; } // présentation avant la recette
+    where = 'steps';
+    const step = line.replace(/^étape\s+\d+\s*[:.)–-]?\s*/i, '').replace(/^\d+\s*[.)]\s+/, '').trim();
+    if (step) out.steps.push(step);
+  }
+  return { ...out, notes: out.notes.join('\n') };
 }
 
 // Nettoie une recette venue d'un fichier ; null si elle est inutilisable.

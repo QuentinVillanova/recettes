@@ -12,6 +12,7 @@ class SyncError extends Error {
 const recipeData = r => JSON.stringify({
   title: r.title, category: r.category, servings: r.servings, prep: r.prep, cook: r.cook,
   ingredients: r.ingredients, steps: r.steps, notes: r.notes, source: r.source, updatedAt: r.updatedAt,
+  deletedAt: r.deletedAt, // seulement dans la corbeille
 });
 
 // Fusion à trois de la liste de courses : base commune, version d'ici, version du serveur.
@@ -32,11 +33,10 @@ function mergeLists(base, mine, theirs) {
   return out;
 }
 
-function createSync({ config, http, records, save, kv, makeId, list = null, onChange = () => {}, onConflict = () => {}, pageSize = 300 }) {
+function createSync({ config, http, records, save, kv, makeId, lists = [], onChange = () => {}, onConflict = () => {}, pageSize = 300 }) {
   let auth = null, token = '', tokenEnd = 0, running = null, again = false;
   const root = () => `projects/${config.projectId}/databases/(default)/documents`;
   const docName = id => `${root()}/recipes/${id}`;
-  const listName = () => `${root()}/lists/famille`;
 
   async function call(url, options) {
     let res;
@@ -118,14 +118,15 @@ function createSync({ config, http, records, save, kv, makeId, list = null, onCh
   }
   async function applyRemote(doc) {
     const old = records.get(doc.id);
+    let raw = null;
+    try { raw = JSON.parse(doc.data); } catch { /* vide ou abîmé */ }
+    const clean = raw && cleanRecipe({ ...raw, id: doc.id, photo: doc.photo, favorite: old?.favorite === true }, makeId);
     if (doc.deleted) {
-      if (!old) return false;
-      await save({ id: doc.id, deleted: true, sync: { dirty: false, base: doc.base } });
+      // À la corbeille, la recette garde son contenu ; ensuite il ne reste que la trace de sa suppression.
+      const trash = clean && { ...clean, deletedAt: Number(raw.deletedAt) || 0 };
+      await save({ ...(trash || {}), id: doc.id, deleted: true, sync: { dirty: false, base: doc.base } });
       return true;
     }
-    let raw = null;
-    try { raw = JSON.parse(doc.data); } catch { /* document abîmé : ignoré */ }
-    const clean = raw && cleanRecipe({ ...raw, id: doc.id, photo: doc.photo, favorite: old?.favorite === true }, makeId);
     if (!clean) return false;
     clean.sync = { dirty: false, base: doc.base };
     await save(clean);
@@ -146,8 +147,8 @@ function createSync({ config, http, records, save, kv, makeId, list = null, onCh
     for (const rec of [...records.values()]) {
       if (!rec.sync.dirty || records.get(rec.id) !== rec) continue;
       const fields = {
-        data: { stringValue: rec.deleted ? '' : recipeData(rec) },
-        photo: { stringValue: rec.deleted ? '' : rec.photo },
+        data: { stringValue: rec.title ? recipeData(rec) : '' }, // sans titre : suppression définitive
+        photo: { stringValue: rec.title ? rec.photo : '' },
         deleted: { booleanValue: !!rec.deleted },
       };
       const r = await store('commit', { writes: [{
@@ -197,8 +198,7 @@ function createSync({ config, http, records, save, kv, makeId, list = null, onCh
 
       const wanted = list.filter(d => {
         const here = records.get(idOf(d));
-        if (!here) return d.fields.deleted?.booleanValue !== true;
-        return !here.sync.dirty && here.sync.base !== d.updateTime;
+        return !here || !here.sync.dirty && here.sync.base !== d.updateTime;
       }).map(idOf);
       for (let i = 0; i < wanted.length; i += 8) {
         const changed = new Set();
@@ -217,16 +217,17 @@ function createSync({ config, http, records, save, kv, makeId, list = null, onCh
     }
   }
 
-  // Liste de courses commune : un seul document. list = { active(), get(), save(l, changed) },
+  // Listes communes (courses, menu) : un document chacune. list = { doc, clean, active(), get(), save(l, changed) },
   // avec l = { items, baseItems, base }.
-  async function syncList() {
-    if (!list?.active()) return;
+  async function syncList(list) {
+    if (!list.active()) return;
+    const listName = () => `${root()}/lists/${list.doc}`;
     for (let attempt = 0; attempt < 6; attempt++) {
       const found = (await store('batchGet', { documents: [listName()] })).body.find(x => x.found)?.found;
       const l = list.get();
       if ((found?.updateTime || '') !== l.base) {
         let theirs = [];
-        try { theirs = cleanItems(JSON.parse(found?.fields.data?.stringValue || '[]')); } catch { /* abîmée : vide */ }
+        try { theirs = list.clean(JSON.parse(found?.fields.data?.stringValue || '[]')); } catch { /* abîmée : vide */ }
         const before = JSON.stringify(l.items);
         l.items = found ? mergeLists(l.baseItems, l.items, theirs) : l.items;
         l.baseItems = theirs;
@@ -256,7 +257,7 @@ function createSync({ config, http, records, save, kv, makeId, list = null, onCh
       refused = null;
       try { await push(); } catch (e) { if (e.kind !== 'refused') throw e; refused = e; }
       await pull();
-      await syncList();
+      for (const list of lists) await syncList(list);
     } while (again);
     if (refused) throw refused;
   }

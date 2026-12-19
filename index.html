@@ -19,15 +19,18 @@
 <script src="config.js" defer></script>
 <script src="sync.js" defer></script>
 <script src="lock.js" defer></script>
+<script src="pdf.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
 <main id="view" tabindex="-1"></main>
-<div id="timers" aria-label="Minuteurs"></div>
 <nav id="tabs" aria-label="Navigation principale">
   <a href="#/" data-tab="recettes">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4Zm0 13a3 3 0 0 1 3-3h11M9 8h6"/></svg>
     <span>Recettes</span></a>
+  <a href="#/menu" data-tab="menu">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4M8 14h4"/></svg>
+    <span>Menu</span></a>
   <a href="#/courses" data-tab="courses">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6.5h8M12 12.5h8M12 18.5h8"/></svg>
     <span>Courses</span><b id="badge" hidden></b></a>
@@ -36,6 +39,7 @@
     <span>Réglages</span></a>
 </nav>
 <div id="lock" role="dialog" aria-modal="true" aria-label="Application verrouillée" hidden></div>
+<dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <noscript>Cette application a besoin de JavaScript.</noscript>
 </body>
