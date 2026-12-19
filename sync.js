@@ -9,8 +9,9 @@ class SyncError extends Error {
   constructor(kind, detail = '') { super(`${kind} ${detail}`.trim()); this.kind = kind; }
 }
 
-const recipeData = r => JSON.stringify({
-  title: r.title, category: r.category, servings: r.servings, prep: r.prep, cook: r.cook,
+// Une photo supplémentaire est un enregistrement à part, { id, photoOf: recette, at, photo } : créée ou supprimée, jamais modifiée.
+const recipeData = r => JSON.stringify(r.photoOf ? { photoOf: r.photoOf, at: r.at } : {
+  title: r.title, category: r.category, temp: r.temp || undefined, servings: r.servings, prep: r.prep, cook: r.cook,
   ingredients: r.ingredients, steps: r.steps, notes: r.notes, source: r.source, updatedAt: r.updatedAt,
   deletedAt: r.deletedAt, // seulement dans la corbeille
 });
@@ -27,13 +28,13 @@ function mergeLists(base, mine, theirs) {
     if (same(m, b)) r = t;
     else if (same(t, b)) r = m;
     else if (!m || !t || !b) r = m || t; // modifié d'un côté, retiré de l'autre : on garde
-    else r = { id, text: m.text !== b.text ? m.text : t.text, done: m.done !== b.done ? m.done : t.done };
+    else r = { ...t, text: m.text !== b.text ? m.text : t.text, done: m.done !== b.done ? m.done : t.done };
     if (r) out.push(r);
   }
   return out;
 }
 
-function createSync({ config, http, records, save, kv, makeId, lists = [], onChange = () => {}, onConflict = () => {}, pageSize = 300 }) {
+function createSync({ config, http, records, save, kv, makeId, loadPhoto = r => r.photo, lists = [], onChange = () => {}, onConflict = () => {}, pageSize = 300 }) {
   let auth = null, token = '', tokenEnd = 0, running = null, again = false;
   const root = () => `projects/${config.projectId}/databases/(default)/documents`;
   const docName = id => `${root()}/recipes/${id}`;
@@ -127,6 +128,10 @@ function createSync({ config, http, records, save, kv, makeId, lists = [], onCha
       await save({ ...(trash || {}), id: doc.id, deleted: true, sync: { dirty: false, base: doc.base } });
       return true;
     }
+    if (!clean && raw && /^[\w-]{1,64}$/.test(raw.photoOf) && isPhoto(doc.photo)) {
+      await save({ id: doc.id, photoOf: raw.photoOf, at: Number(raw.at) || 0, photo: doc.photo, sync: { dirty: false, base: doc.base } });
+      return true;
+    }
     if (!clean) return false;
     clean.sync = { dirty: false, base: doc.base };
     await save(clean);
@@ -146,9 +151,12 @@ function createSync({ config, http, records, save, kv, makeId, lists = [], onCha
     let failure = null;
     for (const rec of [...records.values()]) {
       if (!rec.sync.dirty || records.get(rec.id) !== rec) continue;
+      const photo = rec.photoOf ? await loadPhoto(rec) : rec.photo;
+      if (rec.photoOf && !photo) continue; // illisible sur cet appareil
+      const full = rec.title || rec.photoOf; // sinon : suppression définitive
       const fields = {
-        data: { stringValue: rec.title ? recipeData(rec) : '' }, // sans titre : suppression définitive
-        photo: { stringValue: rec.title ? rec.photo : '' },
+        data: { stringValue: full ? recipeData(rec) : '' },
+        photo: { stringValue: full ? photo : '' },
         deleted: { booleanValue: !!rec.deleted },
       };
       const r = await store('commit', { writes: [{
@@ -166,7 +174,7 @@ function createSync({ config, http, records, save, kv, makeId, lists = [], onCha
       const same = remote.deleted === !!rec.deleted && remote.data === fields.data.stringValue && remote.photo === fields.photo.stringValue;
       if (same) { await settle(rec, remote.base); continue; } // déjà reçu : seule la réponse s'était perdue
       if (remote.deleted) { now.sync.base = remote.base; await save(now); again = true; continue; } // une modification l'emporte sur une suppression
-      if (!now.deleted) {
+      if (!now.deleted && !now.photoOf) {
         const copy = { ...now, id: makeId(), title: `${now.title} (autre version)`, favorite: false, sync: { dirty: true, base: '' } };
         await save(copy);
         changed.add(copy.id);
@@ -198,7 +206,7 @@ function createSync({ config, http, records, save, kv, makeId, lists = [], onCha
 
       const wanted = list.filter(d => {
         const here = records.get(idOf(d));
-        return !here || !here.sync.dirty && here.sync.base !== d.updateTime;
+        return !here || !here.sync.dirty && (here.sync.stale || here.sync.base !== d.updateTime); // stale : à relire après une mise à jour
       }).map(idOf);
       for (let i = 0; i < wanted.length; i += 8) {
         const changed = new Set();

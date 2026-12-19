@@ -71,6 +71,18 @@ function mergeShopping(items, lines, makeId) {
   return out;
 }
 
+// Articles habituels à ajouter : pas ceux que la liste contient déjà, en quantité au moins égale.
+function missingUsual(items, lines) {
+  return lines.filter(text => {
+    const p = parseIngredient(text);
+    return !items.some(i => {
+      if (i.done) return false;
+      const q = parseIngredient(i.text);
+      return normalize(i.text) === normalize(text) || (p && q && normalize(p.rest) === normalize(q.rest) && q.min >= p.min);
+    });
+  });
+}
+
 // Liste de courses venue du serveur : ne garde que des articles bien formés.
 const cleanItems = v => (Array.isArray(v) ? v : [])
   .filter(i => i && typeof i.id === 'string' && typeof i.text === 'string')
@@ -94,14 +106,35 @@ function formatMinutes(min) {
   return `${Math.floor(min / 60)} h${m ? ' ' + String(m).padStart(2, '0') : ''}`;
 }
 /* ---------- Menu de la semaine ---------- */
-// Un repas : { id, day: '2026-01-31', text, recipe (id ou ''), servings, done (ingrédients déjà dans les courses) }
+// Un repas : { id, day: '2026-01-31', slot ('midi', 'soir', ou '' pour les repas d'avant cette distinction), text, recipe (id ou ''), servings, done (ingrédients déjà dans les courses) }
 const cleanMenu = v => (Array.isArray(v) ? v : [])
   .filter(i => i && typeof i.id === 'string' && typeof i.text === 'string' && /^\d{4}-\d\d-\d\d$/.test(i.day))
-  .map(i => ({ id: i.id, day: i.day, text: i.text, recipe: typeof i.recipe === 'string' ? i.recipe : '',
+  .map(i => ({ id: i.id, day: i.day, slot: i.slot === 'midi' || i.slot === 'soir' ? i.slot : '', text: i.text, recipe: typeof i.recipe === 'string' ? i.recipe : '',
     servings: Math.min(999, Math.max(1, Math.round(Number(i.servings)) || 1)), done: i.done === true }));
 const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const mondayOf = d => addDays(d, -((d.getDay() + 6) % 7));
+
+// Plats à proposer pour un jour : ceux prévus à moins de deux semaines de là sont écartés.
+// S'ils le sont tous, on les propose quand même.
+function mealIdeas(recipes, items, day) {
+  const of = cats => recipes.filter(r => cats.includes(r.category));
+  let list = of(['Plat']);
+  if (!list.length) list = of(['Entrée', 'Accompagnement']);
+  if (!list.length) list = [...recipes];
+  const at = key => Date.parse(key + 'T12:00Z');
+  const near = new Set(items.filter(i => i.recipe && Math.abs(at(i.day) - at(day)) < 14 * 86400000).map(i => i.recipe));
+  const fresh = list.filter(r => !near.has(r.id));
+  return fresh.length ? fresh : list;
+}
+function shuffle(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 /* ---------- Rayons du magasin ---------- */
 // Le premier mot reconnu dans la ligne décide ; à la même place, l'expression la plus longue gagne.
@@ -118,18 +151,55 @@ const AISLES = {
 };
 const AISLE_OF = new Map(Object.entries(AISLES).flatMap(([aisle, words]) => words.split('|').map(w => [w, aisle])));
 const AISLE_NAMES = [...Object.keys(AISLES), 'Autres'];
-function aisleOf(text) {
-  const words = normalize(text).split(/[^a-z0-9]+/).filter(Boolean);
-  if (/^surgele/.test(words[words.length - 1] || '')) return 'Surgelés';
-  const singular = w => (w.length > 3 ? w.replace(/[sx]$/, '') : w);
+const singular = w => (w.length > 3 ? w.replace(/[sx]$/, '') : w);
+// Premier produit connu dans une suite de mots : { aisle, from, to }, ou null.
+function findProduct(words, skip = new Set()) {
   for (let i = 0; i < words.length; i++) {
     for (let n = Math.min(5, words.length - i); n; n--) {
       const part = words.slice(i, i + n);
-      const hit = AISLE_OF.get(part.join(' ')) || AISLE_OF.get(part.map(singular).join(' ')) || AISLE_OF.get([singular(part[0]), ...part.slice(1)].join(' '));
-      if (hit) return hit;
+      if (skip.has(part.map(singular).join(' '))) continue;
+      const aisle = AISLE_OF.get(part.join(' ')) || AISLE_OF.get(part.map(singular).join(' ')) || AISLE_OF.get([singular(part[0]), ...part.slice(1)].join(' '));
+      if (aisle) return { aisle, from: i, to: i + n };
     }
   }
-  return 'Autres';
+  return null;
+}
+function aisleOf(text) {
+  const words = normalize(text).split(/[^a-z0-9]+/).filter(Boolean);
+  if (/^surgele/.test(words[words.length - 1] || '')) return 'Surgelés';
+  return findProduct(words)?.aisle || 'Autres';
+}
+
+/* ---------- Avec ce que j'ai ---------- */
+// Le produit d'une ligne d'ingrédient : « 2 jaunes d'œufs » donne { key: 'oeuf', label: 'œufs' }.
+// null pour un sous-titre et pour ce que tout le monde a : sel, poivre, eau.
+const NOT_PRODUCTS = new Set(['jus', 'zeste', 'jaune', 'cube', 'jus de citron', 'jus d un citron', 'jus d orange', 'surgele', 'surgelee']);
+const LEADING = /^(?:g|gr|grammes?|kg|mg|ml|cl|dl|l|litres?|c|cas|cac|cs|cc|cuill\w*|soupe|cafe|pincees?|sachets?|tranches?|gousses?|verres?|tasses?|bottes?|brins?|feuilles?|pots?|boites?|bocal|briques?|paquets?|poignees?|morceaux?|filets?|noisettes?|un|une|des?|du|d|la|le|les|l|a|au|aux|et|environ|quelques|peu|petite?s?|grande?s?|gros|grosses?|belles?|beaux?|bons?|bonnes?|\d+)$/;
+function productOf(line) {
+  if (isHeading(line)) return null;
+  const raw = (parseIngredient(line)?.rest ?? line).normalize('NFC').replace(/\([^)]*\)/g, ' ').replace(/\b(?:noix|noisettes?) de (?=beurre)/i, '');
+  const words = raw.split(/[^\p{L}\p{N}]+/u).filter(Boolean), plain = words.map(normalize);
+  let hit = findProduct(plain, NOT_PRODUCTS);
+  if (!hit) {
+    const first = raw.split(/[,;]/)[0].split(/[^\p{L}\p{N}]+/u).filter(Boolean).length;
+    let from = 0;
+    while (from < first && LEADING.test(plain[from])) from++;
+    if (from === first) return null;
+    hit = { aisle: 'Autres', from, to: Math.min(first, from + 3) };
+  }
+  const key = plain.slice(hit.from, hit.to).map(singular).join(' ');
+  return /^(?:sel|poivre|eau)$/.test(key) ? null : { key, label: words.slice(hit.from, hit.to).join(' ').toLowerCase(), aisle: hit.aisle };
+}
+// Classe les recettes selon ce qui manque. have : clés des produits disponibles.
+function cookable(recipes, have) {
+  const out = [];
+  for (const r of recipes) {
+    const needs = new Map(r.ingredients.map(productOf).filter(Boolean).map(p => [p.key, p.label]));
+    const missing = [...needs].filter(([key]) => !have.has(key)).map(([, label]) => label);
+    const found = needs.size - missing.length;
+    if (found) out.push({ recipe: r, missing, found });
+  }
+  return out.sort((a, b) => a.missing.length - b.missing.length || b.found - a.found || a.recipe.title.localeCompare(b.recipe.title, 'fr'));
 }
 
 /* ---------- Recette collée ---------- */
@@ -202,6 +272,8 @@ function parseRecipeText(text) {
   return { ...out, notes: out.notes.join('\n') };
 }
 
+const isPhoto = v => typeof v === 'string' && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v);
+
 // Nettoie une recette venue d'un fichier ; null si elle est inutilisable.
 function cleanRecipe(r, makeId) {
   if (!r || typeof r !== 'object' || typeof r.title !== 'string' || !r.title.trim()) return null;
@@ -212,6 +284,7 @@ function cleanRecipe(r, makeId) {
     id: typeof r.id === 'string' && /^[\w-]{1,64}$/.test(r.id) ? r.id : makeId(),
     title: r.title.trim(),
     category: str(r.category) || 'Autre',
+    temp: ['chaud', 'froid', 'deux'].includes(r.temp) ? r.temp : '',
     servings: int(r.servings, 999) || 4,
     prep: int(r.prep, 9999),
     cook: int(r.cook, 9999),
@@ -219,7 +292,7 @@ function cleanRecipe(r, makeId) {
     steps: list(r.steps),
     notes: str(r.notes),
     source: str(r.source),
-    photo: /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(str(r.photo)) ? r.photo : '',
+    photo: isPhoto(r.photo) ? r.photo : '',
     favorite: r.favorite === true,
     updatedAt: Number(r.updatedAt) || 0,
   };

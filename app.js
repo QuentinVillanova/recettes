@@ -35,18 +35,26 @@ async function tx(store, mode, fn) {
 }
 
 // records : tout ce qui est synchronisé, suppressions comprises. recipes : les recettes visibles.
-const state = { records: new Map(), recipes: new Map(), query: '', filter: '', quick: false, servings: {}, listScroll: 0 };
+const state = { records: new Map(), recipes: new Map(), query: '', filter: '', temp: '', quick: false, servings: {}, listScroll: 0 };
 
 const kv = {
   get: key => tx('kv', 'readonly', s => s.get(key)),
   set: (key, value) => tx('kv', 'readwrite', s => s.put(value, key)),
+  delete: key => tx('kv', 'readwrite', s => s.delete(key)),
 };
 function remember(r) {
   state.records.set(r.id, r);
-  if (r.deleted) state.recipes.delete(r.id); else state.recipes.set(r.id, r);
+  if (r.deleted || r.photoOf) state.recipes.delete(r.id); else state.recipes.set(r.id, r);
 }
+// Les photos supplémentaires restent sur le disque : seule leur fiche est gardée en mémoire.
+const loadPhoto = r => kv.get('photo:' + r.id);
+const photosOf = id => [...state.records.values()].filter(r => r.photoOf === id && !r.deleted).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
 async function persist(r) {
   const before = state.records.get(r.id);
+  if (r.photoOf && r.photo) {
+    await kv.set('photo:' + r.id, r.photo);
+    delete r.photo;
+  } else if (r.deleted && before?.photoOf) await kv.delete('photo:' + r.id);
   remember(r);
   try { await tx('recipes', 'readwrite', s => s.put(r)); } catch (e) {
     if (state.records.get(r.id) === r) {
@@ -94,14 +102,19 @@ const trashed = () => [...state.records.values()].filter(r => r.deleted && r.tit
 // Passé le délai, il ne reste que la trace de la suppression, pour les autres appareils.
 async function emptyTrash() {
   for (const r of trashed()) {
-    if (Date.now() - r.deletedAt > TRASH_DAYS * 86400000) await persist({ id: r.id, deleted: true, sync: { dirty: true, base: r.sync.base } });
+    if (Date.now() - r.deletedAt > TRASH_DAYS * 86400000) await persist(tombstone(r));
+  }
+  for (const p of [...state.records.values()]) {
+    const owner = p.photoOf && state.records.get(p.photoOf);
+    if (owner && owner.deleted && !owner.title) await persist(tombstone(p));
   }
 }
+const tombstone = r => ({ id: r.id, deleted: true, sync: { dirty: true, base: r.sync.base } });
 
 /* ---------- Partage familial ---------- */
 const shared = () => !!(CONFIG.apiKey && CONFIG.projectId);
 const sync = createSync({
-  config: CONFIG, http: (...args) => fetch(...args), records: state.records, save: persist, kv, makeId: uid,
+  config: CONFIG, http: (...args) => fetch(...args), records: state.records, save: persist, kv, makeId: uid, loadPhoto,
   onChange: refreshAfterSync,
   onConflict: title => toast(`« ${title} » a aussi été modifiée ailleurs. Les deux versions sont gardées.`),
   lists: [{
@@ -140,7 +153,7 @@ function renderSync() {
   const n = sync.pending();
   // Sur la liste, on ne signale que les problèmes.
   el.hidden = el.dataset.quiet === '' && ['ok', 'sync'].includes(syncState);
-  el.textContent = SYNC_TEXT[syncState] + (n && syncState !== 'sync' ? ` ${n} recette${n > 1 ? 's' : ''} à envoyer.` : '');
+  el.textContent = SYNC_TEXT[syncState] + (n && syncState !== 'sync' ? ` ${n} changement${n > 1 ? 's' : ''} à envoyer.` : '');
 }
 function syncNow() {
   if (!shared() || !sync.signedIn()) return;
@@ -160,7 +173,9 @@ function refreshAfterSync(ids) {
   if (page === 'liste') renderResults();
   else if (page === 'corbeille') showTrash();
   else if (page === 'menu') refreshMenu();
-  else if (page === 'recette' && ids.has(location.hash.split('/')[2])) {
+  else if (page === 'frigo') renderFridge();
+  // Un identifiant inconnu des recettes : une photo supplémentaire ajoutée ou retirée.
+  else if (page === 'recette' && [...ids].some(id => id === location.hash.split('/')[2] || !state.recipes.has(id))) {
     const r = currentRecipe();
     if (r) { const y = scrollY; showRecipe(r); scrollTo(0, y); } else {
       toast("Cette recette vient d'être mise à la corbeille par un autre appareil.");
@@ -239,6 +254,7 @@ const ICONS = {
   heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7a4.3 4.3 0 0 1 7.5 2.8C19.500 15.400 12 20 12 20Z"/>',
   share: '<path d="M12 15V4m0 0L8 8m4-4 4 4M6 12v8h12v-8"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  size: '<path d="M3 18 8 6l5 12M4.800 14h6.400M15 18l3-7 3 7M16.200 15.500h3.600"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
   pot: '<path d="M5 10h14v6a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-6ZM2.500 11H5m14 0h2.500M9 7V4.500M15 7V4.500M12 7V3.500"/>',
 };
@@ -262,6 +278,8 @@ const bioName = () => (isIOS ? 'Face ID ou Touch ID' : "la biométrie de l'appar
 const photoHtml = r => (r.photo
   ? `<img src="${esc(r.photo)}" alt="">`
   : `<span class="noimg">${icon('pot')}</span>`);
+const TEMPS = { chaud: 'Se sert chaud', froid: 'Se sert froid', deux: 'Se sert chaud ou froid' };
+const infos = r => [r.category, TEMPS[r.temp], ...times(r)].filter(Boolean).join(', ');
 const times = r => [r.prep && `Préparation ${formatMinutes(r.prep)}`, r.cook && `Cuisson ${formatMinutes(r.cook)}`].filter(Boolean);
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isInstalled = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -275,6 +293,7 @@ function showList() {
     ${isIOS && !isInstalled() && !shared() ? `<p class="hint"><strong>Installez l'application avant d'ajouter vos recettes.</strong>
       Dans Safari, touchez Partager, puis « Sur l'écran d'accueil ». L'application installée garde ses propres recettes, séparées de celles de Safari.</p>` : ''}
     <label class="search">${icon('search')}<input id="q" type="search" placeholder="Rechercher un titre, un ingrédient" aria-label="Rechercher" value="${esc(state.query)}" autocomplete="off"></label>
+    ${state.recipes.size ? '<a class="btn small fridge" href="#/frigo">Cuisiner avec ce que j\'ai</a>' : ''}
     <div class="chips" id="chips"></div>
     <div id="results"></div>`;
   $('#q').addEventListener('input', e => { state.query = e.target.value; renderResults(); });
@@ -290,7 +309,8 @@ function renderResults() {
   if (state.filter && state.filter !== '*fav' && !types.includes(state.filter)) state.filter = '';
   const chip = (value, label) => `<button data-act="filter" data-v="${esc(value)}" aria-pressed="${state.filter === value}">${esc(label)}</button>`;
   $('#chips').innerHTML = chip('', 'Toutes') + chip('*fav', 'Favoris')
-    + `<button data-act="quick" aria-pressed="${state.quick}">30 min max</button>` + types.map(c => chip(c, c)).join('');
+    + `<button data-act="quick" aria-pressed="${state.quick}">30 min max</button>`
+    + ['chaud', 'froid'].map(t => `<button data-act="temp" data-v="${t}" aria-pressed="${state.temp === t}">${t === 'chaud' ? 'Chaud' : 'Froid'}</button>`).join('') + types.map(c => chip(c, c)).join('');
   if (!all.length && shared() && syncState === 'sync') {
     out.innerHTML = '<div class="empty"><p>Chargement des recettes de la famille…</p></div>';
     return;
@@ -306,6 +326,7 @@ function renderResults() {
   const shown = all.filter(r => {
     if (state.filter === '*fav' ? !r.favorite : state.filter && r.category !== state.filter) return false;
     if (state.quick && !(r.prep + r.cook > 0 && r.prep + r.cook <= 30)) return false;
+    if (state.temp && r.temp !== state.temp && r.temp !== 'deux') return false;
     const hay = normalize([r.title, r.category, ...r.ingredients].join(' '));
     return words.every(w => hay.includes(w));
   });
@@ -318,7 +339,7 @@ function renderResults() {
       <small>${esc([r.category, r.prep + r.cook ? formatMinutes(r.prep + r.cook) : ''].filter(Boolean).join(', '))}</small></a></li>`).join('')}</ul>`;
   out.innerHTML = shown.length
     ? groups.map(([c, list]) => (types.includes(state.filter) ? '' : `<h2 class="type">${esc(c)}</h2>`) + grid(list)).join('')
-    : `<div class="empty"><p>Aucune recette ne correspond. Essayez un autre mot ou un autre type.${state.quick ? ' Le filtre « 30 min max » ne montre que les recettes dont les temps sont remplis.' : ''}</p></div>`;
+    : `<div class="empty"><p>Aucune recette ne correspond. Essayez un autre mot ou un autre type.${state.quick ? ' Le filtre « 30 min max » ne montre que les recettes dont les temps sont remplis.' : ''}${state.temp ? ' Les filtres « Chaud » et « Froid » ne montrent que les recettes où c\'est précisé.' : ''}</p></div>`;
 }
 
 /* ---------- Écran : recette ---------- */
@@ -339,10 +360,11 @@ function showRecipe(r) {
       <button class="round ${r.favorite ? 'isfav' : ''}" data-act="fav" aria-pressed="${r.favorite}" aria-label="Favori">${icon('heart')}</button>
       <button class="round" data-act="share" aria-label="Partager la recette">${icon('share')}</button>
       <a class="btn small" href="#/modifier/${esc(r.id)}">Modifier</a></header>
-    <article class="recipe">
-      ${r.photo ? `<div class="hero">${photoHtml(r)}</div>` : ''}
+    <article class="recipe"><div>
+      ${r.photo ? `<button class="hero" data-act="zoom" data-id="" aria-label="Agrandir la photo">${photoHtml(r)}</button>` : ''}
       <h1>${esc(r.title)}</h1>
-      <p class="meta">${esc([r.category, ...times(r)].join(', '))}</p>
+      <p class="meta">${esc(infos(r))}</p>
+      ${photosOf(r.id).length ? `<div class="strip">${photosOf(r.id).map((p, i) => `<button data-act="zoom" data-id="${esc(p.id)}" aria-label="Agrandir la photo ${i + 2}"></button>`).join('')}</div>` : ''}
       ${r.steps.length ? `<a class="btn primary wide" href="#/cuisiner/${esc(r.id)}">Commencer à cuisiner</a>` : ''}
       ${r.ingredients.length ? `<section><div class="row"><h2>Ingrédients</h2>
         <div class="stepper"><button data-act="less" aria-label="Moins de portions" ${n <= 1 ? 'disabled' : ''}>${icon('minus')}</button>
@@ -351,10 +373,16 @@ function showRecipe(r) {
         ${ingredientsHtml(r)}
         <button class="btn wide" data-act="shop">Ajouter à la liste de courses</button></section>` : ''}
       <button class="btn wide" data-act="plan">Ajouter au menu</button>
+      <button class="btn wide" data-act="duplicate">Créer une variante</button></div><div>
       ${r.steps.length ? `<section><h2>Étapes</h2><ol class="steps">${r.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol></section>` : ''}
       ${r.notes ? `<section><h2>Notes</h2><p class="notes">${esc(r.notes)}</p></section>` : ''}
       ${r.source ? `<p class="meta">Source : ${url ? `<a href="${esc(r.source)}" target="_blank" rel="noopener noreferrer">${esc(r.source)}</a>` : esc(r.source)}</p>` : ''}
-    </article>`;
+    </div></article>`;
+  for (const b of view.querySelectorAll('.strip button')) fillPhoto(b);
+}
+async function fillPhoto(el) {
+  const photo = await loadPhoto({ id: el.dataset.id }).catch(() => '');
+  if (photo) el.innerHTML = photoHtml({ photo });
 }
 function recipeText(r) {
   const n = servingsOf(r);
@@ -385,26 +413,26 @@ async function pdfPhoto(url) {
 async function makePdf(r) {
   const n = servingsOf(r);
   const data = {
-    title: r.title, meta: [r.category, ...times(r)].join(', '), portions: `${n} portion${n > 1 ? 's' : ''}`,
+    title: r.title, meta: infos(r), portions: `${n} portion${n > 1 ? 's' : ''}`,
     ingredients: scaledLines(r), steps: r.steps, notes: r.notes, source: r.source,
     photo: r.photo ? await pdfPhoto(r.photo).catch(() => null) : null,
   };
   return new File([recipePdf(data)], pdfFileName(r.title), { type: 'application/pdf' });
 }
 // Le PDF est préparé dès l'ouverture : iOS n'accepte d'ouvrir le partage que juste après un toucher.
-async function openShare(r) {
+async function openShare({ title, note, text, make }) {
   const el = $('#sheet');
   shareFile = null;
-  shareText = recipeText(r);
-  el.innerHTML = `<h2 id="sheetTitle">Partager la recette</h2>
-    <p class="meta">Vos amis n'ont pas besoin de l'application. Les notes et la source sont incluses.</p>
+  shareText = text;
+  el.innerHTML = `<h2 id="sheetTitle">${title}</h2>
+    <p class="meta">${note}</p>
     <button class="btn primary wide" data-act="sharepdf" disabled>Préparation du PDF…</button>
     <button class="btn wide" data-act="sharetext">${navigator.share ? 'Envoyer en texte' : 'Copier le texte'}</button>
     <button class="btn wide" data-act="closesheet">Annuler</button>`;
   el.showModal();
   const button = $('[data-act=sharepdf]', el);
   try {
-    const file = await makePdf(r);
+    const file = await make();
     if (!button.isConnected) return; // fermé ou rouvert entre-temps
     shareFile = file;
     button.textContent = sendsFiles && navigator.canShare?.({ files: [file] }) ? 'Envoyer en PDF' : 'Télécharger le PDF';
@@ -417,6 +445,7 @@ async function openShare(r) {
 function closeSheet() {
   const el = $('#sheet');
   if (el.open) el.close();
+  el.className = '';
   el.replaceChildren();
 }
 function download(file) {
@@ -428,23 +457,33 @@ function download(file) {
 }
 
 /* ---------- Écran : formulaire ---------- */
+const EXTRA_MAX = 5;
 let formDirty = false, formPhoto = '', photoBusy = false, formRecipe = null;
+let formExtra = []; // photos supplémentaires affichées : { id (si déjà enregistrée), photo }
+let draft = null; // recette à recopier dans le prochain formulaire vide
 function showForm(r) {
+  const copy = r ? null : draft;
+  draft = null;
   formRecipe = r || null;
   formDirty = false; photoBusy = false;
-  formPhoto = r?.photo || '';
-  const v = r || { title: '', category: '', servings: 4, prep: 0, cook: 0, ingredients: [], steps: [], notes: '', source: '' };
+  formPhoto = (r || copy)?.photo || '';
+  formExtra = copy?.extra || (r ? photosOf(r.id).map(p => ({ id: p.id, photo: '' })) : []);
+  const v = r || copy || { title: '', category: '', servings: 4, prep: 0, cook: 0, ingredients: [], steps: [], notes: '', source: '' };
   const cats = !v.category || CATEGORIES.includes(v.category) ? CATEGORIES : [...CATEGORIES, v.category];
   view.innerHTML = `<form id="form" autocomplete="off">
     <header class="bar"><button type="button" class="btn small" data-act="cancel">Annuler</button>
       <h1 class="mid">${r ? 'Modifier' : 'Nouvelle recette'}</h1><button class="btn small primary">Enregistrer</button></header>
     <div class="fields">
-      ${r ? '' : '<button type="button" class="btn wide" data-act="paste">Coller une recette copiée ailleurs</button>'}
+      ${r || copy ? '' : '<button type="button" class="btn wide" data-act="paste">Coller une recette copiée ailleurs</button>'}
       <div class="photo"><div id="preview"></div>
         <label class="btn">Choisir une photo<input id="photo" type="file" accept="image/*"></label>
         <button type="button" class="btn" data-act="nophoto" id="nophoto">Retirer</button></div>
+      <div class="extras"><strong>Autres photos</strong><small>Une fiche manuscrite ou les étapes, par exemple. ${EXTRA_MAX} au plus.</small>
+        <div class="strip" id="extras"></div>
+        <label class="btn" id="addextra">Ajouter une photo<input id="extra" type="file" accept="image/*" multiple></label></div>
       <label>Titre<input name="title" required maxlength="200" value="${esc(v.title)}"></label>
       <label>Type<select name="category" required>${v.category ? '' : '<option value="" disabled selected>Choisir un type</option>'}${cats.map(c => `<option${c === v.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label>Se sert<select name="temp">${[['', 'Non précisé'], ['chaud', 'Chaud'], ['froid', 'Froid'], ['deux', 'Chaud ou froid']].map(([value, label]) => `<option value="${value}"${value === (v.temp || '') ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
       <div class="three">
         <label>Portions<input name="servings" type="number" inputmode="numeric" min="1" max="999" required value="${v.servings}"></label>
         <label>Prép. (min)<input name="prep" type="number" inputmode="numeric" min="0" max="9999" value="${v.prep || ''}"></label>
@@ -461,19 +500,25 @@ function showForm(r) {
   form.addEventListener('input', () => { formDirty = true; });
   form.addEventListener('submit', e => { e.preventDefault(); submitForm(form, r); });
   $('#photo').addEventListener('change', pickPhoto);
+  $('#extra').addEventListener('change', pickPhoto);
   renderPreview();
+  Promise.all(formExtra.filter(p => !p.photo).map(async p => { p.photo = await loadPhoto(p).catch(() => '') || ''; }))
+    .then(() => { if ($('#form') === form) renderPreview(); });
 }
 function renderPreview() {
   $('#preview').innerHTML = photoHtml({ photo: formPhoto });
   $('#nophoto').hidden = !formPhoto;
+  $('#extras').innerHTML = formExtra.map((p, i) => `<div>${photoHtml(p)}<button type="button" class="round" data-act="delextra" data-n="${i}" aria-label="Retirer la photo ${i + 2}">${icon('close')}</button></div>`).join('');
+  $('#extras').hidden = !formExtra.length;
+  $('#addextra').hidden = formExtra.length >= EXTRA_MAX;
 }
 // Réduit une image pour qu'elle tienne dans un document Firestore (1 Mio au plus, texte compris).
 const PHOTO_MAX = 700000;
-async function encodePhoto(url) {
+async function encodePhoto(url, largest = 1200) {
   const img = new Image();
   img.src = url;
   await img.decode();
-  for (let side = 1200, quality = 0.82; ; side *= 0.8, quality = 0.75) {
+  for (let side = largest, quality = 0.82; ; side *= 0.8, quality = 0.75) {
     const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(img.naturalWidth * k));
@@ -487,59 +532,115 @@ async function encodePhoto(url) {
   }
 }
 async function pickPhoto(e) {
-  const file = e.target.files[0];
+  const extra = e.target.id === 'extra';
+  let files = [...e.target.files];
   e.target.value = '';
-  if (!file) return;
-  const form = $('#form');
-  const url = URL.createObjectURL(file);
+  if (!files.length) return;
+  if (photoBusy) return toast('La photo est encore en préparation.');
+  const form = $('#form'), room = extra ? EXTRA_MAX - formExtra.length : 1;
+  if (files.length > room) toast(`${EXTRA_MAX} autres photos au plus : les dernières n'ont pas été ajoutées.`);
+  files = files.slice(0, room);
   photoBusy = true;
-  try {
-    const photo = await encodePhoto(url);
-    if ($('#form') !== form) return; // l'utilisateur a quitté le formulaire entre-temps
-    formPhoto = photo;
-    formDirty = true;
-    renderPreview();
-  } catch {
-    toast("Cette image n'a pas pu être lue. Essayez-en une autre.");
-  } finally {
-    if ($('#form') === form) photoBusy = false;
-    URL.revokeObjectURL(url);
+  for (const file of files) {
+    const url = URL.createObjectURL(file);
+    try {
+      const photo = await encodePhoto(url, extra ? 1600 : 1200); // plus fine : une fiche manuscrite doit rester lisible
+      if ($('#form') !== form) return; // l'utilisateur a quitté le formulaire entre-temps
+      if (extra) formExtra.push({ photo }); else formPhoto = photo;
+      formDirty = true;
+      renderPreview();
+    } catch {
+      toast("Cette image n'a pas pu être lue. Essayez-en une autre.");
+    } finally { URL.revokeObjectURL(url); }
   }
+  if ($('#form') === form) photoBusy = false;
 }
 async function submitForm(form, old) {
   if (photoBusy) return toast('La photo est encore en préparation.');
   const f = Object.fromEntries(new FormData(form));
   const r = cleanRecipe({
-    id: old?.id || uid(), title: f.title, category: f.category, servings: f.servings, prep: f.prep, cook: f.cook,
+    id: old?.id || uid(), title: f.title, category: f.category, temp: f.temp, servings: f.servings, prep: f.prep, cook: f.cook,
     ingredients: splitLines(f.ingredients), steps: splitLines(f.steps, true),
     notes: f.notes.trim(), source: f.source.trim(), photo: formPhoto, favorite: !!old?.favorite, updatedAt: Date.now(),
   }, uid);
   if (!r) return toast('Donnez un titre à la recette.');
+  const extra = formExtra, kept = new Set(extra.map(p => p.id));
   await saveRecipe(r, old?.sync.base);
+  for (const p of old ? photosOf(r.id) : []) if (!kept.has(p.id)) await persist(tombstone(p));
+  for (const [i, p] of extra.entries()) {
+    if (p.id) continue;
+    const id = uid();
+    await persist({ id, photoOf: r.id, at: Date.now() + i, photo: p.photo, sync: { dirty: true, base: '' } });
+    p.id = id;
+  }
+  syncNow();
   delete state.servings[r.id];
   formDirty = false;
   toast('Recette enregistrée');
   location.replace('#/recette/' + r.id);
 }
 
+/* ---------- Écran : avec ce que j'ai ---------- */
+const have = new Set(); // clés des produits cochés, propres à l'appareil
+function showFridge() {
+  view.innerHTML = `<header class="bar"><a class="round" href="#/" aria-label="Retour aux recettes">${icon('back')}</a><h1>Avec ce que j'ai</h1></header>
+    <p class="meta">Cochez ce que vous avez. Le sel, le poivre et l'eau ne sont pas comptés.</p>
+    <label class="search fridge">${icon('search')}<input id="product" type="search" placeholder="Chercher un ingrédient" aria-label="Chercher un ingrédient" autocomplete="off"></label>
+    <div id="products"></div><div id="cookable"></div>`;
+  $('#product').addEventListener('input', renderFridge);
+  renderFridge();
+}
+function renderFridge() {
+  const recipes = [...state.recipes.values()], products = new Map();
+  for (const r of recipes) {
+    for (const p of new Map(r.ingredients.map(productOf).filter(Boolean).map(p => [p.key, p])).values()) {
+      const known = products.get(p.key);
+      if (known) known.n++; else products.set(p.key, { ...p, n: 1 });
+    }
+  }
+  const query = normalize($('#product').value), LIMIT = 24;
+  const all = [...products.values()].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label, 'fr'));
+  const chip = p => `<button data-act="have" data-v="${esc(p.key)}" aria-pressed="${have.has(p.key)}">${esc(p.label)}</button>`;
+  const on = all.filter(p => have.has(p.key)), off = all.filter(p => !have.has(p.key) && normalize(p.label).includes(query));
+  $('#products').innerHTML = (on.length ? `<div class="row"><h2>J'ai</h2><button class="btn small" data-act="havenone">Tout décocher</button></div><div class="chips wrap">${on.map(chip).join('')}</div>` : '')
+    + (off.length ? `<h2>${query ? 'Ingrédients trouvés' : 'Ingrédients de vos recettes'}</h2><div class="chips wrap">${off.slice(0, LIMIT).map(chip).join('')}</div>`
+      : query ? '<p class="meta">Aucun autre ingrédient de vos recettes ne correspond.</p>' : '')
+    + (off.length > LIMIT ? `<p class="meta">Et ${off.length - LIMIT} de plus : écrivez quelques lettres pour les trouver.</p>` : '');
+  const lacks = m => (m.length ? `Il manque ${m.slice(0, 4).join(', ')}${m.length > 4 ? ` et ${m.length - 4} de plus` : ''}` : 'Vous avez tout');
+  const found = cookable(recipes, have).slice(0, 30);
+  $('#cookable').innerHTML = found.length ? `<h2 class="type">Recettes possibles</h2><ul class="lines">${found.map(({ recipe: r, missing }) => `<li><a href="#/recette/${esc(r.id)}">
+      <span class="thumb">${photoHtml(r)}</span><span><strong>${esc(r.title)}</strong><small>${esc(lacks(missing))}</small></span></a></li>`).join('')}</ul>`
+    : '<div class="empty"><p>Les recettes apparaîtront ici, en commençant par celles où il manque le moins de choses.</p></div>';
+}
+
 /* ---------- Écran : mode cuisine ---------- */
+const wide = matchMedia('(min-width: 700px) and (min-height: 500px)'); // tablette : assez de place pour montrer les ingrédients d'office
+const COOK_SIZES = ['normale', 'grande', 'très grande'];
+let cookSize = 0;
+try { cookSize = Math.min(2, Math.max(0, +localStorage.getItem('cookSize') || 0)); } catch { /* indisponible */ }
 let cooking = null;
 function showCook(r, step) {
   cooking = r;
   const last = r.steps.length - 1;
   step = Math.min(Math.max(0, step), last);
   const text = r.steps[step];
-  const open = $('#cookIng')?.open;
-  view.innerHTML = `<div class="cook">
+  const open = $('#cookIng')?.open ?? wide.matches, scrolled = $('#cookIng')?.scrollTop || 0;
+  view.innerHTML = `<div class="cook size${cookSize}${r.ingredients.length ? '' : ' alone'}">
     <header class="bar"><a class="round" href="#/recette/${esc(r.id)}" aria-label="Quitter le mode cuisine">${icon('close')}</a>
-      <p class="mid">${esc(r.title)}</p><span class="count">${step + 1}/${last + 1}</span></header>
+      <p class="mid">${esc(r.title)}</p>
+      <button class="round" data-act="cooksize" aria-label="Taille du texte : ${COOK_SIZES[cookSize]}">${icon('size')}</button><span class="count">${step + 1}/${last + 1}</span></header>
     <progress max="${last + 1}" value="${step + 1}" aria-label="Avancement"></progress>
     <p class="now">${esc(text)}</p>
     ${r.ingredients.length ? `<details id="cookIng"${open ? ' open' : ''}><summary>Ingrédients pour ${servingsOf(r)}</summary>${ingredientsHtml(r)}</details>` : ''}
     <footer><button class="btn" data-act="step" data-n="${step - 1}" ${step ? '' : 'disabled'}>Précédente</button>
       ${step < last ? `<button class="btn primary" data-act="step" data-n="${step + 1}">Étape suivante</button>`
     : `<a class="btn primary" href="#/recette/${esc(r.id)}">Terminer</a>`}</footer></div>`;
+  if (scrolled) $('#cookIng').scrollTop = scrolled;
 }
+wide.addEventListener('change', () => { // écran partagé ou tourné pendant la cuisine
+  const el = $('#cookIng');
+  if (el) el.open = wide.matches;
+});
 let cookStep = 0, wakeLock = null;
 async function keepAwake() {
   if (!location.hash.startsWith('#/cuisiner/') || document.hidden || (wakeLock && !wakeLock.released)) return;
@@ -551,6 +652,7 @@ async function keepAwake() {
 function releaseAwake() { wakeLock?.release().catch(() => {}); wakeLock = null; }
 
 /* ---------- Écran : courses ---------- */
+let usual = []; // articles habituels, propres à l'appareil
 function showShopping() {
   const items = shopItems(), done = items.filter(i => i.done).length;
   const todo = items.filter(i => !i.done).map(i => ({ ...i, aisle: aisleOf(i.text) }));
@@ -561,6 +663,8 @@ function showShopping() {
       <button data-act="listmode" data-v="shared" aria-pressed="${lists.mode === 'shared'}">Liste familiale</button></div>
       <p class="meta listnote">${lists.mode === 'shared' ? 'Visible et modifiable par toute la famille.' : 'Visible uniquement sur cet appareil.'}</p>` : ''}
     <form id="add" class="addline"><input name="t" placeholder="Ajouter un article" aria-label="Article à ajouter" autocomplete="off" maxlength="200" required><button class="btn primary">Ajouter</button></form>
+    <div class="usual">${usual.length ? '<button class="btn small" data-act="addusual">Ajouter mes habituels</button><button class="btn small" data-act="usual" aria-label="Modifier mes courses habituelles">Modifier</button>'
+    : '<button class="btn small" data-act="usual">Préparer mes courses habituelles</button>'}</div>
     ${items.length ? `${aisles.map(([name, list]) => `<h2 class="aisle">${esc(name)}</h2><ul class="shop">${list.map(i => `
       <li><label><input type="checkbox" data-id="${esc(i.id)}"${i.done ? ' checked' : ''}><span>${esc(i.text)}</span></label></li>`).join('')}</ul>`).join('')}
       <div class="actions">${done ? '<button class="btn" data-act="cleardone">Retirer les articles cochés</button>' : ''}
@@ -585,7 +689,13 @@ function refreshShopping() {
 }
 
 /* ---------- Écran : menu ---------- */
-let weekOffset = 0, pickDay = '';
+const SLOTS = { midi: 'Midi', soir: 'Soir' };
+let weekOffset = 0, pickDay = '', pickSlot = '', ideas = [], ideaAt = 0;
+const weekLabel = days => {
+  const a = days[0], b = days[6], month = d => d.toLocaleDateString('fr-FR', { month: 'long' });
+  return `du ${a.getDate()}${a.getMonth() === b.getMonth() ? '' : ' ' + month(a)}${a.getFullYear() === b.getFullYear() ? '' : ' ' + a.getFullYear()} au ${b.getDate()} ${month(b)} ${b.getFullYear()}`;
+};
+const whenName = (day, slot) => dayName(new Date(day + 'T12:00')) + (slot ? `, ${slot}` : '');
 const dayName = d => { const s = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); return s[0].toUpperCase() + s.slice(1); };
 const weekDays = () => { const m = addDays(mondayOf(new Date()), 7 * weekOffset); return Array.from({ length: 7 }, (_, i) => addDays(m, i)); };
 // Repas affichés, à venir, dont les ingrédients ne sont pas encore dans les courses.
@@ -600,28 +710,42 @@ function showMenu() {
   view.innerHTML = `<header class="bar"><button class="round" data-act="week" data-n="-1" aria-label="Semaine précédente">${icon('back')}</button>
       <h1 class="mid">${title}</h1><button class="round" data-act="week" data-n="1" aria-label="Semaine suivante">${icon('next')}</button></header>
     <p class="meta">${shared() ? 'Le menu est commun à toute la famille.' : 'Le menu est enregistré sur cet appareil.'}</p>
-    ${days.map(d => {
-    const key = dayKey(d);
-    return `<section class="day${key === today ? ' today' : ''}"><h2>${dayName(d)}</h2><ul>${menu.items.filter(i => i.day === key).map(i => {
+    <div class="week">${days.map(d => {
+    const key = dayKey(d), meals = menu.items.filter(i => i.day === key);
+    const list = slot => `<ul>${meals.filter(i => i.slot === slot).map(i => {
       const r = state.recipes.get(i.recipe);
       const info = [r && `${i.servings} portion${i.servings > 1 ? 's' : ''}`, r && i.done && 'ajouté aux courses'].filter(Boolean).join(', ');
       const label = `${esc(r ? r.title : i.text)}${info ? `<small>${info}</small>` : ''}`;
       return `<li>${r ? `<a href="#/recette/${esc(r.id)}">${label}</a>` : `<span>${label}</span>`}
         <button class="round" data-act="unplan" data-id="${esc(i.id)}" aria-label="Retirer ${esc(i.text)} du menu">${icon('close')}</button></li>`;
-    }).join('')}</ul><button class="btn small" data-act="pick" data-day="${key}" aria-label="Ajouter un repas, ${dayName(d)}">Ajouter</button></section>`;
-  }).join('')}
-    <div class="actions"><button class="btn primary wide" data-act="buy" ${n ? '' : 'disabled'}>${n ? `Ajouter ${n > 1 ? `les ${n} repas` : 'le repas'} aux courses` : 'Aucun repas à ajouter aux courses'}</button></div>`;
+    }).join('')}</ul>`;
+    return `<section class="day${key === today ? ' today' : ''}"><h2>${dayName(d)}</h2>
+      ${meals.some(i => !i.slot) ? `<div class="slot"><h3>Repas</h3>${list('')}</div>` : ''}
+      ${Object.entries(SLOTS).map(([slot, label]) => `<div class="slot"><h3>${label}</h3>${list(slot)}
+        <button class="round" data-act="pick" data-day="${key}" data-slot="${slot}" aria-label="Ajouter un repas, ${whenName(key, slot)}">${icon('plus')}</button></div>`).join('')}</section>`;
+  }).join('')}</div>
+    <div class="actions"><button class="btn wide" data-act="sharemenu" ${menu.items.some(i => days.some(d => dayKey(d) === i.day)) ? '' : 'disabled'}>Envoyer le menu</button><button class="btn primary wide" data-act="buy" ${n ? '' : 'disabled'}>${n ? `Ajouter ${n > 1 ? `les ${n} repas` : 'le repas'} aux courses` : 'Aucun repas à ajouter aux courses'}</button></div>`;
 }
 function refreshMenu() { const y = scrollY; showMenu(); scrollTo(0, y); }
-async function addMeal(day, text, r, servings) {
-  await saveMenu([...menu.items, { id: uid(), day, text, recipe: r ? r.id : '', servings: servings || 1, done: false }]);
+async function addMeal(day, slot, text, r, servings) {
+  await saveMenu([...menu.items, { id: uid(), day, slot, text, recipe: r ? r.id : '', servings: servings || 1, done: false }]);
 }
 function openSheet(html) {
   const el = $('#sheet');
+  el.className = '';
   el.innerHTML = html;
   if (!el.open) el.showModal();
   el.scrollTop = 0;
   return el;
+}
+function showIdea() {
+  const r = ideas[ideaAt % ideas.length];
+  openSheet(`<h2 id="sheetTitle">Une idée pour ${whenName(pickDay, pickSlot).toLowerCase()}</h2>
+    <div class="idea"><span class="thumb">${photoHtml(r)}</span><div><strong>${esc(r.title)}</strong><p class="meta">${esc(infos(r))}</p></div></div>
+    <button class="btn primary wide" data-act="pickrecipe" data-id="${esc(r.id)}">Ajouter au menu</button>
+    ${ideas.length > 1 ? '<button class="btn wide" data-act="nextidea">Une autre idée</button>' : ''}
+    <button class="btn wide" data-act="pick" data-day="${pickDay}" data-slot="${pickSlot}">Choisir moi-même</button>
+    <button class="btn wide" data-act="closesheet">Annuler</button>`);
 }
 function renderPicks() {
   const text = $('#pickText').value.trim(), words = normalize(text).split(/\s+/).filter(Boolean);
@@ -673,7 +797,13 @@ function showSettings() {
   $('#import').addEventListener('change', importFile);
 }
 async function exportAll() {
-  const data = JSON.stringify({ app: 'recettes', version: 1, recipes: [...state.recipes.values()].map(r => cleanRecipe(r, uid)) });
+  const recipes = [];
+  for (const r of state.recipes.values()) {
+    const photos = [];
+    for (const p of photosOf(r.id)) photos.push({ id: p.id, at: p.at, photo: await loadPhoto(p) });
+    recipes.push({ ...cleanRecipe(r, uid), ...(photos.length && { photos }) });
+  }
+  const data = JSON.stringify({ app: 'recettes', version: 1, recipes });
   const d = new Date(), two = x => String(x).padStart(2, '0');
   const name = `recettes-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.json`;
   const file = new File([data], name, { type: 'application/json' });
@@ -697,13 +827,13 @@ async function importFile(e) {
     list = Array.isArray(data) ? data : data.recipes;
     if (!Array.isArray(list)) throw new Error('format');
   } catch { return toast("Ce fichier n'est pas une sauvegarde de recettes."); }
-  const fresh = new Map();
+  const fresh = new Map(), extras = new Map();
   let invalid = 0;
   for (const raw of list) {
     const r = cleanRecipe(raw, uid);
     if (!r) { invalid++; continue; }
     const current = fresh.get(r.id) || state.recipes.get(r.id);
-    if (!current || r.updatedAt > current.updatedAt) fresh.set(r.id, r);
+    if (!current || r.updatedAt > current.updatedAt) { fresh.set(r.id, r); extras.set(r.id, Array.isArray(raw.photos) ? raw.photos : []); }
   }
   for (const r of fresh.values()) {
     if (r.photo.length > PHOTO_MAX) r.photo = await encodePhoto(r.photo).catch(() => '');
@@ -712,6 +842,15 @@ async function importFile(e) {
   // Une seule transaction : tout est importé, ou rien.
   await tx('recipes', 'readwrite', s => { for (const r of fresh.values()) s.put(r); });
   for (const r of fresh.values()) remember(r);
+  for (const [id, photos] of extras) {
+    for (const p of photos) {
+      if (!isPhoto(p?.photo) || p.photo.length > PHOTO_MAX || !/^[\w-]{1,64}$/.test(p.id) || photosOf(id).length >= EXTRA_MAX) continue;
+      const there = state.records.get(p.id);
+      if (there && !(there.deleted && !there.title)) continue;
+      await persist({ id: p.id, photoOf: id, at: Number(p.at) || 0, photo: p.photo, sync: { dirty: true, base: there?.sync.base || '' } });
+    }
+  }
+
   syncNow();
   const n = fresh.size;
   toast((n ? `${n} recette${n > 1 ? 's' : ''} importée${n > 1 ? 's' : ''}` : 'Aucune nouvelle recette dans ce fichier')
@@ -751,6 +890,7 @@ function route() {
   else if (page === 'courses') showShopping();
   else if (page === 'menu') { weekOffset = 0; showMenu(); }
   else if (page === 'corbeille') showTrash();
+  else if (page === 'frigo') showFridge();
   else if (page === 'reglages') showSettings();
   else if (page === 'recette' && r) showRecipe(r);
   else if (page === 'modifier' && r) showForm(r);
@@ -765,7 +905,45 @@ const actions = {
   quick() { state.quick = !state.quick; renderResults(); },
   async sample() { const r = cleanRecipe(SAMPLE, uid); r.updatedAt = Date.now(); await saveRecipe(r); location.hash = '#/recette/' + r.id; },
   async fav() { const r = currentRecipe(); r.favorite = !r.favorite; await persist(r); showRecipe(r); }, // propre à l'appareil : pas d'envoi
-  share() { return openShare(currentRecipe()); },
+  share() {
+    const r = currentRecipe();
+    return openShare({ title: 'Partager la recette', text: recipeText(r), make: () => makePdf(r),
+      note: `Vos amis n'ont pas besoin de l'application. Les notes et la source sont incluses${photosOf(r.id).length ? ', mais pas les autres photos' : ''}.` });
+  },
+  sharemenu() {
+    const days = weekDays(), week = weekLabel(days);
+    const names = (d, slot) => menu.items.filter(i => i.day === dayKey(d) && i.slot === slot).map(i => state.recipes.get(i.recipe)?.title || i.text);
+    const list = days.map(d => ({ name: dayName(d), midi: names(d, 'midi'), soir: names(d, 'soir'), autre: names(d, '') }));
+    const text = [`Menu de la semaine, ${week}`, ...list.filter(d => d.midi.length + d.soir.length + d.autre.length).map(d =>
+      [d.name, d.autre.join(', '), d.midi.length && 'Midi : ' + d.midi.join(', '), d.soir.length && 'Soir : ' + d.soir.join(', ')].filter(Boolean).join('\n'))].join('\n\n');
+    return openShare({ title: 'Envoyer le menu', text, note: 'Le PDF tient sur une page, pour le frigo par exemple.',
+      make: async () => new File([menuPdf({ title: 'Menu de la semaine', week, days: list })], pdfFileName(`Menu ${week}`), { type: 'application/pdf' }) });
+  },
+  temp(el) { state.temp = state.temp === el.dataset.v ? '' : el.dataset.v; renderResults(); },
+  async zoom(el) {
+    const photo = el.dataset.id ? await loadPhoto({ id: el.dataset.id }) : currentRecipe()?.photo;
+    if (!photo) return;
+    openSheet(`<h2 id="sheetTitle" class="sr">Photo</h2><button class="round" data-act="closesheet" aria-label="Fermer">${icon('close')}</button>
+      <div class="scroller"><button data-act="bigger" aria-label="Agrandir ou réduire">${photoHtml({ photo })}</button></div>`).classList.add('viewer');
+  },
+  bigger(el) {
+    const box = el.parentElement;
+    box.classList.toggle('big');
+    box.scrollTo((box.scrollWidth - box.clientWidth) / 2, (box.scrollHeight - box.clientHeight) / 2);
+  },
+  async duplicate() {
+    const r = currentRecipe(), extra = [];
+    for (const p of photosOf(r.id)) extra.push({ photo: await loadPhoto(p) });
+    draft = { ...r, title: `${r.title} (variante)`.slice(0, 200), extra: extra.filter(p => p.photo) };
+    location.hash = '#/nouvelle';
+  },
+  async have(el) {
+    if (have.has(el.dataset.v)) have.delete(el.dataset.v); else have.add(el.dataset.v);
+    renderFridge();
+    await kv.set('have', [...have]);
+  },
+  async havenone() { have.clear(); renderFridge(); await kv.set('have', []); },
+  delextra(el) { formExtra.splice(+el.dataset.n, 1); formDirty = true; renderPreview(); },
   closesheet: closeSheet,
   async sharepdf() {
     const file = shareFile;
@@ -781,7 +959,7 @@ const actions = {
     if (navigator.share) {
       try { return await navigator.share({ text }); } catch (e) { if (e.name === 'AbortError') return; }
     }
-    try { await navigator.clipboard.writeText(text); toast('Recette copiée'); } catch { toast("Le partage n'est pas disponible ici."); }
+    try { await navigator.clipboard.writeText(text); toast('Texte copié'); } catch { toast("Le partage n'est pas disponible ici."); }
   },
   less() { const r = currentRecipe(); state.servings[r.id] = Math.max(1, servingsOf(r) - 1); refreshRecipe(r, 'less'); },
   more() { const r = currentRecipe(); state.servings[r.id] = Math.min(999, servingsOf(r) + 1); refreshRecipe(r, 'more'); },
@@ -801,7 +979,35 @@ const actions = {
     toast('Recette mise à la corbeille');
     location.replace('#/');
   },
+  cooksize() {
+    cookSize = (cookSize + 1) % 3;
+    try { localStorage.setItem('cookSize', cookSize); } catch { /* indisponible */ }
+    showCook(cooking, cookStep);
+    $('[data-act=cooksize]').focus({ preventScroll: true });
+  },
   step(el) { cookStep = +el.dataset.n; showCook(cooking, cookStep); scrollTo(0, 0); },
+  usual() {
+    openSheet(`<h2 id="sheetTitle">Courses habituelles</h2>
+      <p class="meta">Ce que vous rachetez souvent, un article par ligne. Cette liste est propre à cet appareil.</p>
+      <textarea id="usualText" rows="9" aria-label="Articles habituels" placeholder="Lait&#10;Pain&#10;6 œufs">${esc(usual.join('\n'))}</textarea>
+      <button class="btn primary wide" data-act="saveusual">Enregistrer</button>
+      <button class="btn wide" data-act="closesheet">Annuler</button>`);
+  },
+  async saveusual() {
+    const list = splitLines($('#usualText').value).map(l => l.slice(0, 200));
+    await kv.set('usual', list);
+    usual = list;
+    closeSheet();
+    refreshShopping();
+    toast('Courses habituelles enregistrées');
+  },
+  async addusual() {
+    const lines = missingUsual(shopItems(), usual), s = lines.length > 1 ? 's' : '';
+    if (!lines.length) return toast('Vos articles habituels sont déjà dans la liste.');
+    await saveShopping(mergeShopping(shopItems(), lines, uid));
+    refreshShopping();
+    toast(`${lines.length} article${s} habituel${s} ajouté${s}`);
+  },
   async cleardone() { await saveShopping(shopItems().filter(i => !i.done)); showShopping(); },
   async clearall() { if (confirm(lists.mode === 'shared' ? 'Vider la liste de courses de toute la famille ?' : 'Vider toute la liste de courses ?')) { await saveShopping([]); showShopping(); } },
   async restore(el) {
@@ -816,32 +1022,37 @@ const actions = {
   week(el) { weekOffset += +el.dataset.n; showMenu(); scrollTo(0, 0); },
   pick(el) {
     pickDay = el.dataset.day;
-    openSheet(`<h2 id="sheetTitle">${dayName(new Date(pickDay + 'T12:00'))}</h2>
+    pickSlot = el.dataset.slot;
+    openSheet(`<h2 id="sheetTitle">${whenName(pickDay, pickSlot)}</h2>
+      ${state.recipes.size ? '<button class="btn primary wide" data-act="idea">Me proposer une idée</button>' : ''}
       <input id="pickText" placeholder="Chercher une recette, ou écrire un repas" aria-label="Recette ou repas" autocomplete="off" maxlength="200">
       <div class="picks" id="picks"></div><button class="btn wide" data-act="closesheet">Annuler</button>`);
     $('#pickText').addEventListener('input', renderPicks);
     renderPicks();
   },
-  async picktext() { const text = $('#pickText').value.trim(); closeSheet(); await addMeal(pickDay, text); refreshMenu(); },
+  idea() { ideas = shuffle(mealIdeas([...state.recipes.values()], menu.items, pickDay)); ideaAt = 0; showIdea(); },
+  nextidea() { ideaAt++; showIdea(); },
+  async picktext() { const text = $('#pickText').value.trim(); closeSheet(); await addMeal(pickDay, pickSlot, text); refreshMenu(); },
   async pickrecipe(el) {
     const r = state.recipes.get(el.dataset.id);
     closeSheet();
-    if (r) await addMeal(pickDay, r.title, r, servingsOf(r));
+    if (r) await addMeal(pickDay, pickSlot, r.title, r, servingsOf(r));
     refreshMenu();
   },
   async unplan(el) { await saveMenu(menu.items.filter(i => i.id !== el.dataset.id)); refreshMenu(); },
   plan() {
     const r = currentRecipe(), n = servingsOf(r);
     openSheet(`<h2 id="sheetTitle">Ajouter au menu</h2><p class="meta">${esc(r.title)}, ${n} portion${n > 1 ? 's' : ''}</p>
-      <div class="picks">${Array.from({ length: 14 }, (_, i) => addDays(new Date(), i)).map((d, i) => `<button class="btn wide" data-act="planday" data-day="${dayKey(d)}">${i ? dayName(d) : "Aujourd'hui"}</button>`).join('')}</div>
+      <div class="picks">${Array.from({ length: 14 }, (_, i) => addDays(new Date(), i)).map((d, i) => `<div class="planline"><span>${i ? dayName(d) : "Aujourd'hui"}</span>${Object.entries(SLOTS).map(([slot, label]) =>
+    `<button class="btn small" data-act="planday" data-day="${dayKey(d)}" data-slot="${slot}" aria-label="${whenName(dayKey(d), slot)}">${label}</button>`).join('')}</div>`).join('')}</div>
       <button class="btn wide" data-act="closesheet">Annuler</button>`);
   },
   async planday(el) {
     const r = currentRecipe();
     closeSheet();
     if (!r) return;
-    await addMeal(el.dataset.day, r.title, r, servingsOf(r));
-    toast(`Ajoutée au menu : ${dayName(new Date(el.dataset.day + 'T12:00')).toLowerCase()}`);
+    await addMeal(el.dataset.day, el.dataset.slot, r.title, r, servingsOf(r));
+    toast(`Ajoutée au menu : ${whenName(el.dataset.day, el.dataset.slot).toLowerCase()}`);
   },
   async buy() {
     const meals = mealsToBuy(), ids = new Set(meals.map(i => i.id));
@@ -899,9 +1110,11 @@ const actions = {
   },
   async signout() {
     const n = sync.pending();
-    if (!confirm(`${n ? `Attention : ${n} recette${n > 1 ? 's' : ''} pas encore envoyée${n > 1 ? 's' : ''} ${n > 1 ? 'seront perdues' : 'sera perdue'}. ` : ''}Retirer les recettes de cet appareil ? Elles restent disponibles pour la famille.`)) return;
+    if (!confirm(`${n ? `Attention : ${n} changement${n > 1 ? 's' : ''} pas encore envoyé${n > 1 ? 's' : ''} ${n > 1 ? 'seront perdus' : 'sera perdu'}. ` : ''}Retirer les recettes de cet appareil ? Elles restent disponibles pour la famille.`)) return;
     await sync.signOut();
     await tx('recipes', 'readwrite', s => s.clear());
+    await kv.delete(IDBKeyRange.bound('photo:', 'photo:\uffff'));
+
     state.records.clear();
     state.recipes.clear();
     lists.mode = 'own';
@@ -951,7 +1164,7 @@ addEventListener('online', syncNow);
 setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
 
 const SAMPLE = {
-  title: 'Crêpes', category: 'Dessert', servings: 4, prep: 10, cook: 20,
+  title: 'Crêpes', category: 'Dessert', temp: 'chaud', servings: 4, prep: 10, cook: 20,
   ingredients: ['250 g de farine', '4 œufs', '1/2 l de lait', '50 g de beurre fondu', '1 pincée de sel'],
   steps: ['Mettre la farine et le sel dans un saladier, creuser un puits et y casser les œufs.',
     'Mélanger en versant le lait petit à petit, puis ajouter le beurre fondu.',
@@ -960,10 +1173,24 @@ const SAMPLE = {
   notes: 'Si la pâte est trop épaisse, ajoutez un peu de lait.',
 };
 
+// Les versions précédentes ignoraient « chaud ou froid », « midi ou soir » et les photos supplémentaires :
+// à la première ouverture de celle-ci, tout ce qui vient du serveur est relu une fois.
+async function upgrade(recipes, meals) {
+  if (await kv.get('format') === 2) return;
+  for (const r of recipes) if (r.sync && !r.sync.dirty) r.sync.stale = true;
+  await tx('recipes', 'readwrite', s => { for (const r of recipes) s.put(r); });
+  if (meals?.base) { meals.base = 'ancienne'; await kv.set('menu', meals); }
+  await kv.set('cursor', null);
+  await kv.set('format', 2);
+}
+
 (async function start() {
   try {
     const [recipes, own, common, mode, lock, meals] = await Promise.all([
       tx('recipes', 'readonly', s => s.getAll()), kv.get('shopping'), kv.get('sharedList'), kv.get('listMode'), kv.get('lock'), kv.get('menu'), sync.load()]);
+    await upgrade(recipes, meals);
+    for (const key of await kv.get('have') || []) have.add(key);
+    usual = await kv.get('usual') || [];
     for (const r of recipes) { r.sync ||= { dirty: true, base: '' }; remember(r); }
     lists.own = own || [];
     lists.shared = common || lists.shared;

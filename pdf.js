@@ -150,27 +150,66 @@ function recipePdf(d) {
     block('Source : ' + d.source, { size: 10, color: link ? VIOLET : SOFT, link });
   }
 
-  // Assemblage : une chaîne dont chaque caractère est un octet.
+  if (pages.length > 1) {
+    pages.forEach((p, i) => {
+      page = p; y = 34;
+      const label = `${i + 1} / ${pages.length}`;
+      put(label, W - M - pdfWidth(label, 9), 9, false, SOFT);
+    });
+  }
+  return pdfFile(d.title, pages, W, H, d.photo);
+}
+
+// d : { title, week, days: [{ name, midi: [], soir: [], autre: [] }] }. Une seule page, à afficher sur le frigo.
+function menuPdf(d) {
+  const W = 595, H = 842, M = 44, INK = '0.13 0.12 0.16', SOFT = '0.42 0.40 0.47', VIOLET = '0.43 0.25 0.72';
+  const ops = [], dayW = 118, colW = (W - 2 * M - dayW) / 2;
+  const put = (s, x, y, size, bold, color) => ops.push(`BT /F${bold ? 2 : 1} ${size} Tf ${color} rg ${x.toFixed(2)} ${y.toFixed(2)} Td ${pdfString(s)} Tj ET`);
+  const line = (y, w) => ops.push(`0.85 0.80 0.93 RG ${w} w ${M} ${y.toFixed(2)} m ${W - M} ${y.toFixed(2)} l S`);
+  put(pdfClean(d.title), M, H - 72, 26, true, INK);
+  put(pdfClean(d.week), M, H - 94, 13, false, SOFT);
+  const x = [M, M + dayW, M + dayW + colW], top = H - 138, rowH = (top - 44) / 7;
+  put('Midi', x[1], H - 128, 13, true, VIOLET);
+  put('Soir', x[2], H - 128, 13, true, VIOLET);
+  // La plus grande taille qui tient partout ; au plus petit, la fin est coupée.
+  const fill = size => d.days.map(day => [day.autre, day.midi, day.soir].map((list, c) =>
+    list.flatMap(t => pdfWrap(t, c ? size : Math.min(size, 11), false, (c ? colW : dayW) - 14))));
+  const fits = size => fill(size).every(cells => cells.every((l, c) => (c ? 18 : 34) + l.length * size * 1.3 <= rowH));
+  let size = 15;
+  while (size > 7 && !fits(size)) size--;
+  fill(size).forEach((cells, i) => {
+    const at = top - i * rowH;
+    line(at, 0.8);
+    pdfWrap(d.days[i].name, 12, true, dayW - 10).slice(0, 2).forEach((t, k) => put(t, x[0], at - 20 - k * 15, 12, true, INK));
+    cells.forEach((lines, c) => {
+      const from = c ? 6 : 38, max = Math.max(1, Math.floor((rowH - from - 4) / (size * 1.3)));
+      if (lines.length > max) lines = [...lines.slice(0, max - 1), '…'];
+      lines.forEach((t, k) => put(t, x[c], at - from - size - k * size * 1.3, c ? size : Math.min(size, 11), false, INK));
+    });
+  });
+  line(top - 7 * rowH, 0.8);
+  return pdfFile(`${d.title}, ${d.week}`, [{ ops, links: [] }], W, H);
+}
+
+// Assemblage : une chaîne dont chaque caractère est un octet.
+function pdfFile(title, pages, W, H, photo) {
   const objects = [];
   const add = body => objects.push(body);
   const stream = (dict, data) => `<< ${dict} /Length ${data.length} >>\nstream\n${data}\nendstream`;
   const utf16 = s => '<FEFF' + s.split('').map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>';
   const font = name => `<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`;
-  const first = d.photo ? 7 : 6; // numéro de la première page ; chaque page prend deux objets
+  const first = photo ? 7 : 6; // numéro de la première page ; chaque page prend deux objets
   add('<< /Type /Catalog /Pages 2 0 R /Lang (fr-FR) /ViewerPreferences << /DisplayDocTitle true >> >>');
   add(`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${first + 2 * i} 0 R`).join(' ')}] >>`);
   add(font('Helvetica'));
   add(font('Helvetica-Bold'));
-  add(`<< /Title ${utf16(d.title)} >>`);
-  if (d.photo) {
-    add(stream(`/Type /XObject /Subtype /Image /Width ${d.photo.width} /Height ${d.photo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, d.photo.jpeg));
+  add(`<< /Title ${utf16(title)} >>`);
+  if (photo) {
+    add(stream(`/Type /XObject /Subtype /Image /Width ${photo.width} /Height ${photo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, photo.jpeg));
   }
   pages.forEach((p, i) => {
-    page = p; y = 34;
-    const label = `${i + 1} / ${pages.length}`;
-    if (pages.length > 1) put(label, W - M - pdfWidth(label, 9), 9, false, SOFT);
     const annots = p.links.map(l => `<< /Type /Annot /Subtype /Link /Border [0 0 0] /Rect [${l.box.map(n => n.toFixed(2)).join(' ')}] /A << /S /URI /URI ${pdfString(l.link)} >> >>`);
-    add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents ${first + 2 * i + 1} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${d.photo ? ' /XObject << /Im 6 0 R >>' : ''} >>${annots.length ? ` /Annots [${annots.join(' ')}]` : ''} >>`);
+    add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents ${first + 2 * i + 1} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >>${photo ? ' /XObject << /Im 6 0 R >>' : ''} >>${annots.length ? ` /Annots [${annots.join(' ')}]` : ''} >>`);
     add(stream('', p.ops.join('\n')));
   });
   let out = '%PDF-1.4\n%\xe2\xe3\xcf\xd3\n';
