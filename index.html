@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Mes recettes</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; object-src 'none'; base-uri 'none'">
+<meta name="description" content="Mon carnet de recettes, disponible hors ligne.">
+<meta name="theme-color" content="#0f0f11">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Recettes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+<script src="logic.js" defer></script>
+<script src="config.js" defer></script>
+<script src="sync.js" defer></script>
+<script src="lock.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<main id="view" tabindex="-1"></main>
+<div id="timers" aria-label="Minuteurs"></div>
+<nav id="tabs" aria-label="Navigation principale">
+  <a href="#/" data-tab="recettes">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4Zm0 13a3 3 0 0 1 3-3h11M9 8h6"/></svg>
+    <span>Recettes</span></a>
+  <a href="#/courses" data-tab="courses">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6.5h8M12 12.5h8M12 18.5h8"/></svg>
+    <span>Courses</span><b id="badge" hidden></b></a>
+  <a href="#/reglages" data-tab="reglages">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h8m6 0h2M4 16h2m6 0h8"/><circle cx="15" cy="8" r="2.5"/><circle cx="9" cy="16" r="2.5"/></svg>
+    <span>Réglages</span></a>
+</nav>
+<div id="lock" role="dialog" aria-modal="true" aria-label="Application verrouillée" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Cette application a besoin de JavaScript.</noscript>
+</body>
+</html>
