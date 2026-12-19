@@ -31,7 +31,7 @@ async function tx(store, mode, fn) {
     const t = db.transaction(store, mode);
     const req = fn(t.objectStore(store));
     t.oncomplete = () => resolve(req && req.result);
-    t.onerror = t.onabort = () => reject(t.error);
+    t.onerror = t.onabort = () => reject(t.error || new Error('enregistrement interrompu'));
   });
 }
 
@@ -185,6 +185,9 @@ function refreshAfterSync(ids) {
   } // formulaire et mode cuisine : on ne dérange pas la personne
 }
 
+function warnMemory() {
+  if (window.spare?.memory) toast('Cet appareil ne peut rien garder : évitez la navigation privée.');
+}
 function showLogin() {
   view.innerHTML = `<form id="login" class="empty">${icon('pot')}<h1>Recettes de famille</h1>
     <p>Entrez le mot de passe familial. Il ne sera demandé qu'une fois sur cet appareil.</p>
@@ -201,6 +204,7 @@ function showLogin() {
       currentHash = null;
       syncNow();
       route();
+      warnMemory();
     }
   });
 }
@@ -209,11 +213,17 @@ const PASSWORD_ERRORS = {
   offline: 'Pas de connexion. Réessayez une fois en ligne.',
 };
 async function tryPassword(password, errorEl, button) {
+  if (!password) { errorEl.textContent = 'Entrez le mot de passe.'; return false; } // les vieux Safari envoient un champ vide
   button.disabled = true;
   errorEl.textContent = '';
-  try { await sync.signIn(password); return true; } catch (e) {
+  try {
+    // Rien sur l'appareil : dernier moment pour changer de stockage si celui-ci lit mais n'écrit pas.
+    if (!state.records.size) await window.spare?.check(mark => kv.set('essai', mark).then(() => kv.get('essai')));
+    await sync.signIn(password);
+    return true;
+  } catch (e) {
     console.warn(e);
-    errorEl.textContent = PASSWORD_ERRORS[e.kind] || 'La base familiale ne répond pas. Vérifiez les réglages de config.js.';
+    errorEl.textContent = PASSWORD_ERRORS[e.kind] || `La connexion a échoué. Détail : ${e.name} ${e.message}`;
     return false;
   } finally { button.disabled = false; }
 }
@@ -1415,6 +1425,6 @@ async function upgrade(recipes, meals) {
   emptyTrash().catch(console.error);
   syncNow();
   route();
-  if (window.spare?.memory) toast('Cet appareil ne peut rien garder : évitez la navigation privée.');
+  warnMemory();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
 })();

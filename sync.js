@@ -67,7 +67,7 @@ function createSync({ config, http, records, save, kv, makeId, loadPhoto = r => 
       json({ email: config.email, password, returnSecureToken: true }));
     if (!r.ok) {
       const msg = r.error?.message || '';
-      if (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(msg)) throw new SyncError('password');
+      if (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|MISSING_PASSWORD|EMAIL_NOT_FOUND/.test(msg)) throw new SyncError('password');
       if (/TOO_MANY_ATTEMPTS/.test(msg)) throw new SyncError('attempts');
       throw new SyncError('server', msg || r.code);
     }

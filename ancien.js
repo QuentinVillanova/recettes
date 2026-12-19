@@ -234,12 +234,18 @@ var ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAA
       },
       done: function () { if (!spare.on && choice !== 'idb') note('idb'); },
       // Vrai s'il faut recommencer avec le secours. Jamais si IndexedDB a déjà marché ici : elle contient les recettes.
-      start: function () {
+      start: function (empty) {
         if (spare.on && !spare.memory) { db = null; spare.memory = true; return true; } // WebSQL refusée aussi
-        if (spare.on || choice === 'idb') return false;
+        if (spare.on || (choice === 'idb' && !empty)) return false;
         spare.on = true;
         note('spare');
         return true;
+      },
+      // Essaie d'écrire puis de relire, et passe au stockage suivant tant que cela échoue. Seulement si l'appareil n'a aucune recette.
+      check: function (test) {
+        var mark = String(Math.random());
+        return spare.hurry(test(mark)).then(function (v) { if (v !== mark) throw new Error('relecture'); })
+          .catch(function (e) { console.warn(e); if (spare.start(true)) return spare.check(test); });
       }
     };
   })();
@@ -1136,7 +1142,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
                 break;
               }
               msg = ((_r$error = r.error) === null || _r$error === void 0 ? void 0 : _r$error.message) || '';
-              if (!/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(msg)) {
+              if (!/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|MISSING_PASSWORD|EMAIL_NOT_FOUND/.test(msg)) {
                 _context5.next = 7;
                 break;
               }
@@ -2593,7 +2599,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
                 return resolve(req && req.result);
               };
               t.onerror = t.onabort = function () {
-                return reject(t.error);
+                return reject(t.error || new Error('enregistrement interrompu'));
               };
             }));
           case 6:
@@ -3025,6 +3031,10 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
       }
     }
   }
+  function warnMemory() {
+    var _window$spare;
+    if ((_window$spare = window.spare) !== null && _window$spare !== void 0 && _window$spare.memory) toast('Cet appareil ne peut rien garder : évitez la navigation privée.');
+  }
   function showLogin() {
     view.innerHTML = "<form id=\"login\" class=\"empty\">".concat(icon('pot'), "<h1>Recettes de famille</h1>\n    <p>Entrez le mot de passe familial. Il ne sera demand\xE9 qu'une fois sur cet appareil.</p>\n    ").concat(isIOS && !isInstalled() ? "<p class=\"hint\"><strong>Installez d'abord l'application.</strong> Dans Safari, touchez Partager,\n      puis \xAB Sur l'\xE9cran d'accueil \xBB, et ouvrez-la depuis son ic\xF4ne.</p>" : '', "\n    <input class=\"sr\" type=\"text\" autocomplete=\"username\" value=\"").concat(esc(CONFIG.email), "\" readonly tabindex=\"-1\" aria-hidden=\"true\">\n    <input id=\"password\" type=\"password\" autocomplete=\"current-password\" required aria-label=\"Mot de passe familial\" placeholder=\"Mot de passe familial\">\n    <p id=\"loginError\" class=\"error\" role=\"alert\"></p>\n    <button class=\"btn primary wide\">Entrer</button></form>");
     $('#login').addEventListener('submit', function () {
@@ -3038,14 +3048,15 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
               return tryPassword($('#password').value, $('#loginError'), $('button', e.target));
             case 3:
               if (!_context17.sent) {
-                _context17.next = 8;
+                _context17.next = 9;
                 break;
               }
               (_navigator$storage = navigator.storage) === null || _navigator$storage === void 0 || (_navigator$storage$pe = _navigator$storage.persist) === null || _navigator$storage$pe === void 0 || _navigator$storage$pe.call(_navigator$storage).catch(function () {});
               currentHash = null;
               syncNow();
               route();
-            case 8:
+              warnMemory();
+            case 9:
             case "end":
               return _context17.stop();
           }
@@ -3066,31 +3077,50 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function _tryPassword() {
     _tryPassword = _asyncToGenerator(_regeneratorRuntime().mark(function _callee58(password, errorEl, button) {
+      var _window$spare6;
       return _regeneratorRuntime().wrap(function _callee58$(_context58) {
         while (1) switch (_context58.prev = _context58.next) {
           case 0:
+            if (password) {
+              _context58.next = 3;
+              break;
+            }
+            errorEl.textContent = 'Entrez le mot de passe.';
+            return _context58.abrupt("return", false);
+          case 3:
             button.disabled = true;
             errorEl.textContent = '';
-            _context58.prev = 2;
-            _context58.next = 5;
+            _context58.prev = 5;
+            if (state.records.size) {
+              _context58.next = 9;
+              break;
+            }
+            _context58.next = 9;
+            return (_window$spare6 = window.spare) === null || _window$spare6 === void 0 ? void 0 : _window$spare6.check(function (mark) {
+              return kv.set('essai', mark).then(function () {
+                return kv.get('essai');
+              });
+            });
+          case 9:
+            _context58.next = 11;
             return sync.signIn(password);
-          case 5:
+          case 11:
             return _context58.abrupt("return", true);
-          case 8:
-            _context58.prev = 8;
-            _context58.t0 = _context58["catch"](2);
+          case 14:
+            _context58.prev = 14;
+            _context58.t0 = _context58["catch"](5);
             console.warn(_context58.t0);
-            errorEl.textContent = PASSWORD_ERRORS[_context58.t0.kind] || 'La base familiale ne répond pas. Vérifiez les réglages de config.js.';
+            errorEl.textContent = PASSWORD_ERRORS[_context58.t0.kind] || "La connexion a \xE9chou\xE9. D\xE9tail : ".concat(_context58.t0.name, " ").concat(_context58.t0.message);
             return _context58.abrupt("return", false);
-          case 13:
-            _context58.prev = 13;
+          case 19:
+            _context58.prev = 19;
             button.disabled = false;
-            return _context58.finish(13);
-          case 16:
+            return _context58.finish(19);
+          case 22:
           case "end":
             return _context58.stop();
         }
-      }, _callee58, null, [[2, 8, 13, 16]]);
+      }, _callee58, null, [[5, 14, 19, 22]]);
     }));
     return _tryPassword.apply(this, arguments);
   }
@@ -6077,14 +6107,13 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   (function () {
     var _start = _asyncToGenerator(_regeneratorRuntime().mark(function _callee48() {
-      var _window$spare4;
-      var _window$spare, _window$spare2, _yield, _yield2, recipes, own, common, mode, lock, meals, _iterator21, _step21, key, _iterator22, _step22, r, _window$spare3;
+      var _window$spare2, _window$spare3, _yield, _yield2, recipes, own, common, mode, lock, meals, _iterator21, _step21, key, _iterator22, _step22, r, _window$spare4;
       return _regeneratorRuntime().wrap(function _callee48$(_context48) {
         while (1) switch (_context48.prev = _context48.next) {
           case 0:
             _context48.prev = 0;
             _context48.next = 3;
-            return (((_window$spare = window.spare) === null || _window$spare === void 0 ? void 0 : _window$spare.hurry) || function (p) {
+            return (((_window$spare2 = window.spare) === null || _window$spare2 === void 0 ? void 0 : _window$spare2.hurry) || function (p) {
               return p;
             })(Promise.all([tx('recipes', 'readonly', function (s) {
               return s.getAll();
@@ -6156,14 +6185,14 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             Object.assign(menu, meals);
             lists.mode = shared() && mode === 'shared' ? 'shared' : 'own';
             lockId = shared() && lock || null;
-            (_window$spare2 = window.spare) === null || _window$spare2 === void 0 || _window$spare2.done();
+            (_window$spare3 = window.spare) === null || _window$spare3 === void 0 || _window$spare3.done();
             _context48.next = 46;
             break;
           case 38:
             _context48.prev = 38;
             _context48.t4 = _context48["catch"](0);
             console.error(_context48.t4);
-            if (!((_window$spare3 = window.spare) !== null && _window$spare3 !== void 0 && _window$spare3.start())) {
+            if (!((_window$spare4 = window.spare) !== null && _window$spare4 !== void 0 && _window$spare4.start())) {
               _context48.next = 43;
               break;
             }
@@ -6181,7 +6210,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             emptyTrash().catch(console.error);
             syncNow();
             route();
-            if ((_window$spare4 = window.spare) !== null && _window$spare4 !== void 0 && _window$spare4.memory) toast('Cet appareil ne peut rien garder : évitez la navigation privée.');
+            warnMemory();
             if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
           case 54:
           case "end":
