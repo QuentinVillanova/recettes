@@ -25,6 +25,7 @@ function openDb() {
   }));
 }
 async function tx(store, mode, fn) {
+  if (window.spare?.on) return window.spare.tx(store, fn); // vieux appareils dont la base ne marche pas : voir complements.js
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
@@ -1377,7 +1378,7 @@ async function upgrade(recipes, meals) {
   const format = await kv.get('format');
   if (format === 3) return;
   for (const r of recipes) if (r.sync && !r.sync.dirty) r.sync.stale = true;
-  await tx('recipes', 'readwrite', s => { for (const r of recipes) s.put(r); });
+  if (recipes.length) await tx('recipes', 'readwrite', s => { for (const r of recipes) s.put(r); });
   if (format !== 2 && meals?.base) { meals.base = 'ancienne'; await kv.set('menu', meals); }
   await kv.set('cursor', null);
   await kv.set('format', 3);
@@ -1385,8 +1386,8 @@ async function upgrade(recipes, meals) {
 
 (async function start() {
   try {
-    const [recipes, own, common, mode, lock, meals] = await Promise.all([
-      tx('recipes', 'readonly', s => s.getAll()), kv.get('shopping'), kv.get('sharedList'), kv.get('listMode'), kv.get('lock'), kv.get('menu'), sync.load()]);
+    const [recipes, own, common, mode, lock, meals] = await (window.spare?.hurry || (p => p))(Promise.all([
+      tx('recipes', 'readonly', s => s.getAll()), kv.get('shopping'), kv.get('sharedList'), kv.get('listMode'), kv.get('lock'), kv.get('menu'), sync.load()]));
     await upgrade(recipes, meals);
     for (const key of await kv.get('have') || []) have.add(key);
     usual = await kv.get('usual') || [];
@@ -1400,9 +1401,12 @@ async function upgrade(recipes, meals) {
     Object.assign(menu, meals);
     lists.mode = shared() && mode === 'shared' ? 'shared' : 'own';
     lockId = (shared() && lock) || null;
+    window.spare?.done();
   } catch (e) {
     console.error(e);
-    view.innerHTML = '<div class="empty"><h2>Recettes inaccessibles</h2><p>Le stockage de cet appareil ne répond pas. Fermez puis rouvrez l\'application, et évitez la navigation privée.</p></div>';
+    if (window.spare?.start()) return start();
+    view.innerHTML = '<div class="empty"><h2>Recettes inaccessibles</h2><p>Le stockage de cet appareil ne répond pas. Fermez puis rouvrez l\'application, et évitez la navigation privée.</p><p class="meta"></p></div>';
+    $('.empty .meta').textContent = `Détail : ${e?.name || ''} ${e?.message || e}`;
     return;
   }
   try { localStorage.removeItem('timers'); } catch { /* indisponible */ } // reste d'une ancienne version
@@ -1411,5 +1415,6 @@ async function upgrade(recipes, meals) {
   emptyTrash().catch(console.error);
   syncNow();
   route();
+  if (window.spare?.memory) toast('Cet appareil ne peut rien garder : évitez la navigation privée.');
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
 })();

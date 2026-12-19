@@ -1,5 +1,6 @@
 // Fichier fabriqué par outils/ancien/construire.html. Ne pas modifier à la main.
 var NFD = {"À":"À","Á":"Á","Â":"Â","Ã":"Ã","Ä":"Ä","Å":"Å","Ç":"Ç","È":"È","É":"É","Ê":"Ê","Ë":"Ë","Ì":"Ì","Í":"Í","Î":"Î","Ï":"Ï","Ñ":"Ñ","Ò":"Ò","Ó":"Ó","Ô":"Ô","Õ":"Õ","Ö":"Ö","Ù":"Ù","Ú":"Ú","Û":"Û","Ü":"Ü","Ý":"Ý","à":"à","á":"á","â":"â","ã":"ã","ä":"ä","å":"å","ç":"ç","è":"è","é":"é","ê":"ê","ë":"ë","ì":"ì","í":"í","î":"î","ï":"ï","ñ":"ñ","ò":"ò","ó":"ó","ô":"ô","õ":"õ","ö":"ö","ù":"ù","ú":"ú","û":"û","ü":"ü","ý":"ý","ÿ":"ÿ","Ā":"Ā","ā":"ā","Ă":"Ă","ă":"ă","Ą":"Ą","ą":"ą","Ć":"Ć","ć":"ć","Ĉ":"Ĉ","ĉ":"ĉ","Ċ":"Ċ","ċ":"ċ","Č":"Č","č":"č","Ď":"Ď","ď":"ď","Ē":"Ē","ē":"ē","Ĕ":"Ĕ","ĕ":"ĕ","Ė":"Ė","ė":"ė","Ę":"Ę","ę":"ę","Ě":"Ě","ě":"ě","Ĝ":"Ĝ","ĝ":"ĝ","Ğ":"Ğ","ğ":"ğ","Ġ":"Ġ","ġ":"ġ","Ģ":"Ģ","ģ":"ģ","Ĥ":"Ĥ","ĥ":"ĥ","Ĩ":"Ĩ","ĩ":"ĩ","Ī":"Ī","ī":"ī","Ĭ":"Ĭ","ĭ":"ĭ","Į":"Į","į":"į","İ":"İ","Ĵ":"Ĵ","ĵ":"ĵ","Ķ":"Ķ","ķ":"ķ","Ĺ":"Ĺ","ĺ":"ĺ","Ļ":"Ļ","ļ":"ļ","Ľ":"Ľ","ľ":"ľ","Ń":"Ń","ń":"ń","Ņ":"Ņ","ņ":"ņ","Ň":"Ň","ň":"ň","Ō":"Ō","ō":"ō","Ŏ":"Ŏ","ŏ":"ŏ","Ő":"Ő","ő":"ő","Ŕ":"Ŕ","ŕ":"ŕ","Ŗ":"Ŗ","ŗ":"ŗ","Ř":"Ř","ř":"ř","Ś":"Ś","ś":"ś","Ŝ":"Ŝ","ŝ":"ŝ","Ş":"Ş","ş":"ş","Š":"Š","š":"š","Ţ":"Ţ","ţ":"ţ","Ť":"Ť","ť":"ť","Ũ":"Ũ","ũ":"ũ","Ū":"Ū","ū":"ū","Ŭ":"Ŭ","ŭ":"ŭ","Ů":"Ů","ů":"ů","Ű":"Ű","ű":"ű","Ų":"Ų","ų":"ų","Ŵ":"Ŵ","ŵ":"ŵ","Ŷ":"Ŷ","ŷ":"ŷ","Ÿ":"Ÿ","Ź":"Ź","ź":"ź","Ż":"Ż","ż":"ż","Ž":"Ž","ž":"ž","Ơ":"Ơ","ơ":"ơ","Ư":"Ư","ư":"ư","Ǎ":"Ǎ","ǎ":"ǎ","Ǐ":"Ǐ","ǐ":"ǐ","Ǒ":"Ǒ","ǒ":"ǒ","Ǔ":"Ǔ","ǔ":"ǔ","Ǖ":"Ǖ","ǖ":"ǖ","Ǘ":"Ǘ","ǘ":"ǘ","Ǚ":"Ǚ","ǚ":"ǚ","Ǜ":"Ǜ","ǜ":"ǜ","Ǟ":"Ǟ","ǟ":"ǟ","Ǡ":"Ǡ","ǡ":"ǡ","Ǣ":"Ǣ","ǣ":"ǣ","Ǧ":"Ǧ","ǧ":"ǧ","Ǩ":"Ǩ","ǩ":"ǩ","Ǫ":"Ǫ","ǫ":"ǫ","Ǭ":"Ǭ","ǭ":"ǭ","Ǯ":"Ǯ","ǯ":"ǯ","ǰ":"ǰ","Ǵ":"Ǵ","ǵ":"ǵ","Ǹ":"Ǹ","ǹ":"ǹ","Ǻ":"Ǻ","ǻ":"ǻ","Ǽ":"Ǽ","ǽ":"ǽ","Ǿ":"Ǿ","ǿ":"ǿ","Ȁ":"Ȁ","ȁ":"ȁ","Ȃ":"Ȃ","ȃ":"ȃ","Ȅ":"Ȅ","ȅ":"ȅ","Ȇ":"Ȇ","ȇ":"ȇ","Ȉ":"Ȉ","ȉ":"ȉ","Ȋ":"Ȋ","ȋ":"ȋ","Ȍ":"Ȍ","ȍ":"ȍ","Ȏ":"Ȏ","ȏ":"ȏ","Ȑ":"Ȑ","ȑ":"ȑ","Ȓ":"Ȓ","ȓ":"ȓ","Ȕ":"Ȕ","ȕ":"ȕ","Ȗ":"Ȗ","ȗ":"ȗ","Ș":"Ș","ș":"ș","Ț":"Ț","ț":"ț","Ȟ":"Ȟ","ȟ":"ȟ","Ȧ":"Ȧ","ȧ":"ȧ","Ȩ":"Ȩ","ȩ":"ȩ","Ȫ":"Ȫ","ȫ":"ȫ","Ȭ":"Ȭ","ȭ":"ȭ","Ȯ":"Ȯ","ȯ":"ȯ","Ȱ":"Ȱ","ȱ":"ȱ","Ȳ":"Ȳ","ȳ":"ȳ"};
+var ICON = 'data:image/png;base64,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';
 // Ce qui manque aux vieux Safari (à partir d'iOS 9), ajouté seulement s'il manque. Vieux JavaScript uniquement.
 // NFD est fourni par la construction : { 'é': 'e\u0301', ... }.
 (function () {
@@ -158,6 +159,100 @@ var NFD = {"À":"À","Á":"Á","Â":"Â","Ã":"Ã","Ä":"Ä","Å":"Å","Ç
     };
     return out;
   });
+  // Stockage de secours, quand IndexedDB échoue (fréquent sous iOS 8 et 9) : WebSQL, sinon la mémoire seule.
+  // app.js s'en sert si son démarrage échoue. Le choix est retenu, pour ne jamais partager les données entre deux bases.
+  (function () {
+    var choice = '', db = null, memory = {};
+    function note(v) { choice = v; try { localStorage.setItem('store', v); } catch (e) { /* navigation privée */ } }
+    try { choice = localStorage.getItem('store') || ''; } catch (e) { /* navigation privée */ }
+    if (!window.IDBKeyRange) window.IDBKeyRange = { bound: function (a, b) { return { lower: a, upper: b }; } };
+    function failure(e) {
+      var out = new Error('WebSQL ' + (e && e.code) + ' ' + (e && e.message));
+      if (e && e.code === 4) out.name = 'QuotaExceededError';
+      return out;
+    }
+    function open() {
+      if (db || spare.memory) return;
+      try {
+        db = window.openDatabase('recettes', '', 'Mes recettes', 4 * 1024 * 1024);
+        if (!db) throw new Error('absente');
+      } catch (e) { db = null; spare.memory = true; }
+    }
+    // Donne à « fn » les mêmes fonctions qu'un magasin IndexedDB ; run(sql, valeurs, lecture) exécute chacune.
+    function store(name, run) {
+      function ask(sql, args, read) {
+        var out = { result: undefined };
+        run(sql, args, function (rows) { if (read) out.result = read(rows); });
+        return out;
+      }
+      return {
+        get: function (key) { return ask('SELECT v FROM ' + name + ' WHERE k = ?', [key], function (r) { return r.length ? JSON.parse(r[0]) : undefined; }); },
+        getAll: function () { return ask('SELECT v FROM ' + name, [], function (r) { return r.map(function (v) { return JSON.parse(v); }); }); },
+        put: function (value, key) {
+          return ask('INSERT OR REPLACE INTO ' + name + ' (k, v) VALUES (?, ?)', [key === undefined ? value.id : key, value === undefined ? 'null' : JSON.stringify(value)]);
+        },
+        'delete': function (key) {
+          return typeof key === 'object' ? ask('DELETE FROM ' + name + ' WHERE k >= ? AND k <= ?', [key.lower, key.upper]) : ask('DELETE FROM ' + name + ' WHERE k = ?', [key]);
+        },
+        clear: function () { return ask('DELETE FROM ' + name, []); }
+      };
+    }
+    function inMemory(name) {
+      var all = memory[name] = memory[name] || {};
+      return function (sql, args, done) {
+        var keys = Object.keys(all), found = keys.filter(function (k) {
+          return !/WHERE/.test(sql) || (args.length > 1 ? k >= args[0] && k <= args[1] : k === args[0]);
+        });
+        if (/^INSERT/.test(sql)) all[args[0]] = args[1];
+        else if (/^DELETE/.test(sql)) found.forEach(function (k) { delete all[k]; });
+        else done(found.map(function (k) { return all[k]; }));
+      };
+    }
+    var spare = window.spare = {
+      on: choice === 'spare',
+      memory: false,
+      tx: function (name, fn) {
+        open();
+        if (spare.memory) return new Promise(function (ok) { var r = fn(store(name, inMemory(name))); ok(r && r.result); });
+        return new Promise(function (ok, ko) {
+          var req;
+          db.transaction(function (t) {
+            t.executeSql('CREATE TABLE IF NOT EXISTS ' + name + ' (k TEXT PRIMARY KEY, v TEXT)', []);
+            req = fn(store(name, function (sql, args, done) {
+              t.executeSql(sql, args, function (_, res) {
+                var rows = [];
+                for (var i = 0; /^SELECT/.test(sql) && i < res.rows.length; i++) rows.push(res.rows.item(i).v);
+                done(rows);
+              });
+            }));
+          }, function (e) { ko(failure(e)); }, function () { ok(req && req.result); });
+        });
+      },
+      // Une base bloquée ne répond parfois jamais.
+      hurry: function (p) {
+        return spare.on ? p : Promise.race([p, new Promise(function (ok, ko) { setTimeout(function () { ko(new Error('pas de réponse')); }, 8000); })]);
+      },
+      done: function () { if (!spare.on && choice !== 'idb') note('idb'); },
+      // Vrai s'il faut recommencer avec le secours. Jamais si IndexedDB a déjà marché ici : elle contient les recettes.
+      start: function () {
+        if (spare.on && !spare.memory) { db = null; spare.memory = true; return true; } // WebSQL refusée aussi
+        if (spare.on || choice === 'idb') return false;
+        spare.on = true;
+        note('spare');
+        return true;
+      }
+    };
+  })();
+
+  // iOS 9 ne reconnaît pas le certificat du site et n'arrive pas à télécharger l'icône : elle est donnée dans la page.
+  if (!window.Intl && typeof ICON === 'string') {
+    var oldIcon = document.querySelector('link[rel=apple-touch-icon]'), newIcon = document.createElement('link');
+    newIcon.rel = 'apple-touch-icon';
+    newIcon.href = ICON;
+    oldIcon.parentNode.replaceChild(newIcon, oldIcon);
+  }
+
+  if (!window.AbortSignal) window.AbortSignal = {};
   if (!window.AbortSignal) window.AbortSignal = {};
   if (!window.fetch) {
     window.fetch = function (url, o) {
@@ -2476,13 +2571,20 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   function _tx() {
     _tx = _asyncToGenerator(_regeneratorRuntime().mark(function _callee52(store, mode, fn) {
+      var _window$spare5;
       var db;
       return _regeneratorRuntime().wrap(function _callee52$(_context52) {
         while (1) switch (_context52.prev = _context52.next) {
           case 0:
-            _context52.next = 2;
-            return openDb();
+            if (!((_window$spare5 = window.spare) !== null && _window$spare5 !== void 0 && _window$spare5.on)) {
+              _context52.next = 2;
+              break;
+            }
+            return _context52.abrupt("return", window.spare.tx(store, fn));
           case 2:
+            _context52.next = 4;
+            return openDb();
+          case 4:
             db = _context52.sent;
             return _context52.abrupt("return", new Promise(function (resolve, reject) {
               var t = db.transaction(store, mode);
@@ -2494,7 +2596,7 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
                 return reject(t.error);
               };
             }));
-          case 4:
+          case 6:
           case "end":
             return _context52.stop();
         }
@@ -5932,7 +6034,11 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             } finally {
               _iterator35.f();
             }
-            _context72.next = 9;
+            if (!recipes.length) {
+              _context72.next = 10;
+              break;
+            }
+            _context72.next = 10;
             return tx('recipes', 'readwrite', function (s) {
               var _iterator36 = _createForOfIteratorHelper(recipes),
                 _step36;
@@ -5947,21 +6053,21 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
                 _iterator36.f();
               }
             });
-          case 9:
+          case 10:
             if (!(format !== 2 && meals !== null && meals !== void 0 && meals.base)) {
-              _context72.next = 13;
+              _context72.next = 14;
               break;
             }
             meals.base = 'ancienne';
-            _context72.next = 13;
+            _context72.next = 14;
             return kv.set('menu', meals);
-          case 13:
-            _context72.next = 15;
+          case 14:
+            _context72.next = 16;
             return kv.set('cursor', null);
-          case 15:
-            _context72.next = 17;
+          case 16:
+            _context72.next = 18;
             return kv.set('format', 3);
-          case 17:
+          case 18:
           case "end":
             return _context72.stop();
         }
@@ -5971,24 +6077,27 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
   }
   (function () {
     var _start = _asyncToGenerator(_regeneratorRuntime().mark(function _callee48() {
-      var _yield$Promise$all, _yield$Promise$all2, recipes, own, common, mode, lock, meals, _iterator21, _step21, key, _iterator22, _step22, r;
+      var _window$spare4;
+      var _window$spare, _window$spare2, _yield, _yield2, recipes, own, common, mode, lock, meals, _iterator21, _step21, key, _iterator22, _step22, r, _window$spare3;
       return _regeneratorRuntime().wrap(function _callee48$(_context48) {
         while (1) switch (_context48.prev = _context48.next) {
           case 0:
             _context48.prev = 0;
             _context48.next = 3;
-            return Promise.all([tx('recipes', 'readonly', function (s) {
+            return (((_window$spare = window.spare) === null || _window$spare === void 0 ? void 0 : _window$spare.hurry) || function (p) {
+              return p;
+            })(Promise.all([tx('recipes', 'readonly', function (s) {
               return s.getAll();
-            }), kv.get('shopping'), kv.get('sharedList'), kv.get('listMode'), kv.get('lock'), kv.get('menu'), sync.load()]);
+            }), kv.get('shopping'), kv.get('sharedList'), kv.get('listMode'), kv.get('lock'), kv.get('menu'), sync.load()]));
           case 3:
-            _yield$Promise$all = _context48.sent;
-            _yield$Promise$all2 = _slicedToArray(_yield$Promise$all, 6);
-            recipes = _yield$Promise$all2[0];
-            own = _yield$Promise$all2[1];
-            common = _yield$Promise$all2[2];
-            mode = _yield$Promise$all2[3];
-            lock = _yield$Promise$all2[4];
-            meals = _yield$Promise$all2[5];
+            _yield = _context48.sent;
+            _yield2 = _slicedToArray(_yield, 6);
+            recipes = _yield2[0];
+            own = _yield2[1];
+            common = _yield2[2];
+            mode = _yield2[3];
+            lock = _yield2[4];
+            meals = _yield2[5];
             _context48.next = 13;
             return upgrade(recipes, meals);
           case 13:
@@ -6047,15 +6156,23 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             Object.assign(menu, meals);
             lists.mode = shared() && mode === 'shared' ? 'shared' : 'own';
             lockId = shared() && lock || null;
-            _context48.next = 42;
+            (_window$spare2 = window.spare) === null || _window$spare2 === void 0 || _window$spare2.done();
+            _context48.next = 46;
             break;
-          case 37:
-            _context48.prev = 37;
+          case 38:
+            _context48.prev = 38;
             _context48.t4 = _context48["catch"](0);
             console.error(_context48.t4);
-            view.innerHTML = '<div class="empty"><h2>Recettes inaccessibles</h2><p>Le stockage de cet appareil ne répond pas. Fermez puis rouvrez l\'application, et évitez la navigation privée.</p></div>';
+            if (!((_window$spare3 = window.spare) !== null && _window$spare3 !== void 0 && _window$spare3.start())) {
+              _context48.next = 43;
+              break;
+            }
+            return _context48.abrupt("return", start());
+          case 43:
+            view.innerHTML = '<div class="empty"><h2>Recettes inaccessibles</h2><p>Le stockage de cet appareil ne répond pas. Fermez puis rouvrez l\'application, et évitez la navigation privée.</p><p class="meta"></p></div>';
+            $('.empty .meta').textContent = "D\xE9tail : ".concat((_context48.t4 === null || _context48.t4 === void 0 ? void 0 : _context48.t4.name) || '', " ").concat((_context48.t4 === null || _context48.t4 === void 0 ? void 0 : _context48.t4.message) || _context48.t4);
             return _context48.abrupt("return");
-          case 42:
+          case 46:
             try {
               localStorage.removeItem('timers');
             } catch (_unused10) {}
@@ -6064,12 +6181,13 @@ function _arrayWithHoles(r) { if (Array.isArray(r)) return r; }
             emptyTrash().catch(console.error);
             syncNow();
             route();
+            if ((_window$spare4 = window.spare) !== null && _window$spare4 !== void 0 && _window$spare4.memory) toast('Cet appareil ne peut rien garder : évitez la navigation privée.');
             if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
-          case 49:
+          case 54:
           case "end":
             return _context48.stop();
         }
-      }, _callee48, null, [[0, 37]]);
+      }, _callee48, null, [[0, 38]]);
     }));
     function start() {
       return _start.apply(this, arguments);
